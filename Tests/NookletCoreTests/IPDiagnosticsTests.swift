@@ -16,3 +16,19 @@ func checkIPDiagnostics() throws {
     try expectNil(ConnectivityTarget(name: "Example", address: "https://user:password@example.com"))
     try expectNil(ConnectivityTarget(name: "Example", address: "file:///tmp/test"))
 }
+
+func checkPreferredLocalIP() throws {
+    let ethernet = InterfaceAddress(interface: "en0", address: "192.168.1.10", isIPv6: false)
+    let wifi = InterfaceAddress(interface: "en1", address: "192.168.2.10", isIPv6: false)
+    let tunnel = InterfaceAddress(interface: "utun2", address: "10.0.5.12", isIPv6: false)
+    let ipv6 = InterfaceAddress(interface: "en1", address: "fd00::1234", isIPv6: true)
+    let selfAssigned = InterfaceAddress(interface: "en1", address: "169.254.12.10", isIPv6: false)
+    let linkLocal = InterfaceAddress(interface: "awdl0", address: "fe80::1234%awdl0", isIPv6: true)
+    try expectEqual(IPAddresses.preferredLocal(from: [tunnel, ethernet, wifi, ipv6], ipv4Interface: "en1", ipv6Interface: "en1"), wifi)
+    try expectEqual(IPAddresses.preferredLocal(from: [ethernet, selfAssigned, ipv6], ipv4Interface: "en1", ipv6Interface: "en1"), ipv6)
+    try expectEqual(IPAddresses.preferredLocal(from: [tunnel, ethernet], ipv4Interface: nil, ipv6Interface: nil), ethernet)
+    try expectEqual(IPAddresses.preferredLocal(from: [tunnel, wifi], ipv4Interface: "utun2", ipv6Interface: "utun2"), wifi)
+    try expectNil(IPAddresses.preferredLocal(from: [tunnel], ipv4Interface: "utun2", ipv6Interface: nil))
+    try expectEqual(IPAddresses.preferredLocal(from: [selfAssigned, linkLocal], ipv4Interface: nil, ipv6Interface: nil), selfAssigned)
+    try expectNil(IPAddresses.preferredLocal(from: [linkLocal], ipv4Interface: nil, ipv6Interface: nil))
+}

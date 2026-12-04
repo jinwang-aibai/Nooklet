@@ -28,7 +28,7 @@ final class SystemStatusPanel: ToolPanel {
     required init?(coder: NSCoder) { nil }
 
     override func makeBody() -> NSView {
-        NSHostingView(rootView: SystemStatusSettings(model: model, sampler: sampler, navigation: navigation) { [weak self] in
+        return hostPanel(SystemStatusSettings(model: model, sampler: sampler, navigation: navigation) { [weak self] in
             guard let self else { return }
             onPreview?(view)
         })
@@ -66,10 +66,10 @@ private struct SystemStatusSettings: View {
                     Button(L10n.text("预览组件面板"), systemImage: "arrow.up.right.square", action: openDashboard)
                 }
             }
+            Divider()
             ScrollView {
                 if surface == .dashboard { dashboardSettings } else { menuBarSettings }
             }
-            .scrollIndicators(.hidden)
             .id(surface)
         }
     }
@@ -79,25 +79,20 @@ private struct SystemStatusSettings: View {
             Toggle(isOn: binding(\.calendarVisible)) {
                 Text(L10n.text("月历与近期日程")).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .toggleStyle(.switch)
+            .toggleStyle(.switch).controlSize(.small)
             .padding(12)
             .toolboxCard()
-            VStack(alignment: .leading, spacing: 0) {
-                Text(L10n.text("显示组件"))
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.horizontal, 13).padding(.vertical, 11)
-                Divider()
-                metricRows(preferences.dashboardOrder, surface: .dashboard)
+            ToolSection(title: L10n.text("显示组件")) {
+                VStack(spacing: 0) { metricRows(preferences.dashboardOrder, surface: .dashboard) }
+                    .toolboxCard()
             }
-            .toolboxCard()
         }
     }
 
     private var menuBarSettings: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 11) {
-                Toggle(L10n.text("显示独立指标图标"), isOn: binding(\.liveMenuEnabled)).toggleStyle(.switch)
+                Toggle(L10n.text("显示独立指标图标"), isOn: binding(\.liveMenuEnabled)).toggleStyle(.switch).controlSize(.small)
                 HStack(spacing: 8) {
                     Text(L10n.text("实时预览")).font(.subheadline.weight(.semibold))
                     Spacer()
@@ -115,10 +110,12 @@ private struct SystemStatusSettings: View {
                 preview
             }
             .padding(13)
-            Divider().padding(.horizontal, 13)
-            metricRows(preferences.menuBarOrder, surface: .menuBar)
+            .toolboxCard()
+            ToolSection(title: L10n.text("菜单栏指标")) {
+                VStack(spacing: 0) { metricRows(preferences.menuBarOrder, surface: .menuBar) }
+                    .toolboxCard()
+            }
         }
-        .toolboxCard()
     }
 
     private var preview: some View {

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "hostAPIVersion": 1,
+  "id": "local.nooklet.clipboardhistory",
+  "version": "1.0.0",
+  "name": "剪贴板历史",
+  "description": "在本机保留最近 50 条记录。从快捷列表选择后直接粘贴，也可仅复制。",
+  "template": "clipboardHistory"
+}

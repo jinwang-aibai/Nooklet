@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "hostAPIVersion": 1,
+  "id": "local.nooklet.screenshot",
+  "version": "1.0.0",
+  "name": "截图",
+  "description": "单击窗口或拖出选区，添加标注后复制或保存。",
+  "template": "screenshot"
+}

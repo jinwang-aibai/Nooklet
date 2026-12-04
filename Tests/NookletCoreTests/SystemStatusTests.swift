@@ -3,18 +3,29 @@ import NookletCore
 
 func checkStatusPreferences() throws {
     let old = Data("""
-    {"menu":["memory","thermal"],"island":["cpu"],"islandEnabled":true,"menuIconVisible":false}
+    {"menu":["memory","thermal"],"island":["cpu"],"islandEnabled":true,"menuIconVisible":false,"enabledQuickActions":[]}
     """.utf8)
     var preferences = try JSONDecoder().decode(DisplayPreferences.self, from: old)
     try expectEqual(preferences.menu, [.memory, .thermal, .gpu, .network, .processes])
-    try expectEqual(preferences.island, [.cpu])
+    try expectEqual(preferences.islandMetrics[.left], .cpu)
+    try expectNil(preferences.islandMetrics[.right])
     try expect(preferences.islandEnabled)
+    try expect(preferences.islandShowsAudio)
+    try expect(preferences.islandShowsNotifications)
+    try expectEqual(preferences.islandDisplayMode, .all)
     try expectFalse(preferences.menuIconVisible)
+    try expect(preferences.quickActionsMenuVisible)
+    try expectEqual(preferences.enabledQuickActions, [.ejectDisks, .copyIP, .emptyTrash, .quitApps, .clipboardHistory, .screenRecording])
     try expectEqual(preferences.menuBarMetrics, [.network])
     try expectEqual(preferences.options(for: .network).fields, [.upload, .download])
 
     preferences.menu = []
     preferences.liveMenuEnabled = false
+    preferences.islandShowsNotifications = false
+    preferences.islandMetrics[.right] = .battery
+    preferences.islandDisplayMode = .primary
+    preferences.quickActionsMenuVisible = false
+    preferences.disabledQuickActions = [QuickAction.emptyTrash.id, "future-tool"]
     preferences.liveMenu = [.disk, .cpu]
     preferences.liveOrder = [.disk, .disk, .processes, .cpu]
     var options = preferences.options(for: .disk)
@@ -25,12 +36,103 @@ func checkStatusPreferences() throws {
     try expectEqual(restored, preferences)
     try expectEqual(restored.dashboardMetrics, [])
     try expectEqual(restored.menuBarMetrics, [.disk, .cpu])
+    try expectEqual(restored.enabledQuickActions, [.ejectDisks, .copyIP, .quitApps, .clipboardHistory, .screenRecording])
+    try expect(restored.islandShowsAudio)
+    try expectFalse(restored.islandShowsNotifications)
+    try expectEqual(restored.islandMetrics[.right], .battery)
     try expectEqual(restored.options(for: .disk).fields, [.write])
 
     preferences.resetMenuBar()
     try expectEqual(preferences.menuBarMetrics, [.network])
     try expectEqual(preferences.dashboardMetrics, [])
     try expectFalse(preferences.menuIconVisible)
+    try expectFalse(preferences.quickActionsMenuVisible)
+    try expectEqual(preferences.disabledQuickActions, [QuickAction.emptyTrash.id, "future-tool"])
+}
+
+func checkIslandLayout() throws {
+    let laptop = IslandLayout(screen: CGRect(x: 0, y: 0, width: 1512, height: 982), notch: 682...830,
+                              menuInset: 0, notchHeight: 32, fallbackHeight: 22)
+    let external = IslandLayout(screen: CGRect(x: -1920, y: 160, width: 1920, height: 1080), notch: nil,
+                                menuInset: 30, notchHeight: 0, fallbackHeight: 22)
+    let autoHidden = IslandLayout(screen: external.screen, notch: nil, menuInset: 0, notchHeight: 0, fallbackHeight: 22)
+    try expectEqual(laptop.headerHeight, 32)
+    try expectEqual(external.headerHeight, 30)
+    try expectEqual(autoHidden.headerHeight, 22)
+    for layout in [laptop, external] {
+        let closed = layout.frame(width: 180, height: 0)
+        let open = layout.frame(width: 356, height: layout.headerHeight + 126)
+        try expectEqual(closed.maxY, layout.screen.maxY)
+        try expectEqual(open.maxY, layout.screen.maxY)
+        try expectEqual(open.midX, closed.midX)
+        try expectEqual(closed.height, layout.headerHeight)
+        try expect(layout.screen.contains(open))
+    }
+    try expectEqual(laptop.frame(width: 130, height: 37).width, 148)
+    try expectEqual(external.frame(width: 180, height: 30).midX, -960)
+    let notchWidth = laptop.compactWidth(hasMetrics: true, matching: nil)
+    try expectEqual(notchWidth, 218)
+    try expectEqual(external.compactWidth(hasMetrics: true, matching: notchWidth), notchWidth)
+    try expectEqual(external.compactWidth(hasMetrics: true, matching: nil), 256)
+    try expectEqual(external.compactWidth(hasMetrics: false, matching: notchWidth), 122)
+    try expectEqual(laptop.compactWidth(hasMetrics: false, matching: nil), notchWidth)
+    for layout in [laptop, external] {
+        let island = layout.frame(width: 344, height: layout.headerHeight + 126)
+        let item = CGRect(x: island.maxX - 24, y: layout.screen.maxY - layout.headerHeight, width: 24, height: layout.headerHeight)
+        let limit = layout.availableNoticeWidth(avoiding: [item])
+        try expectFalse(layout.overlapsMenuBarItems(width: limit, items: [item]))
+        try expect(layout.overlapsMenuBarItems(width: limit + 4, items: [item]))
+        let opposite = item.offsetBy(dx: 2 * (island.midX - item.midX), dy: 0)
+        try expectEqual(layout.availableNoticeWidth(avoiding: [opposite]), limit)
+        try expectEqual(layout.availableNoticeWidth(avoiding: [item.offsetBy(dx: 0, dy: -140)]), layout.availableNoticeWidth(avoiding: []))
+        try expectEqual(layout.availableNoticeWidth(avoiding: [island]), 0)
+    }
+}
+
+func checkIslandMetricsAndAudioMigration() throws {
+    let legacy = Data("""
+    {"island":["battery","disk","cpu"],"islandShowsAudio":false,"islandMeasuresSound":true}
+    """.utf8)
+    let migrated = try JSONDecoder().decode(DisplayPreferences.self, from: legacy)
+    try expect(migrated.islandShowsAudio)
+    try expect(migrated.islandShowsDeviceConnections)
+    try expect(migrated.islandShowsPower)
+    var quietPower = migrated
+    quietPower.islandShowsPower = false
+    let savedPower = try JSONDecoder().decode(DisplayPreferences.self, from: JSONEncoder().encode(quietPower))
+    try expectFalse(savedPower.islandShowsPower)
+    try expect(savedPower.islandShowsDeviceConnections)
+    let disabledDevices = try JSONDecoder().decode(DisplayPreferences.self, from: Data(#"{"islandShowsDeviceConnections":false}"#.utf8))
+    try expectFalse(disabledDevices.islandShowsDeviceConnections)
+    let devices = try JSONDecoder().decode(DisplayPreferences.self, from: Data(#"{"islandShowsDeviceConnections":true,"islandShowsNotifications":false}"#.utf8))
+    let savedDevices = try JSONDecoder().decode(DisplayPreferences.self, from: JSONEncoder().encode(devices))
+    try expect(savedDevices.islandShowsDeviceConnections)
+    try expectFalse(savedDevices.islandShowsNotifications)
+    try expectEqual(migrated.islandMetrics.selected, [.cpu, .disk])
+    var slots = migrated.islandMetrics
+    slots[.left] = .disk
+    try expectEqual(slots[.left], .disk)
+    try expectEqual(slots[.right], .cpu)
+    slots[.right] = nil
+    let restored = try JSONDecoder().decode(IslandMetricSlots.self, from: JSONEncoder().encode(slots))
+    try expectEqual(restored.selected, [.disk])
+}
+
+func checkIslandSoundLevel() throws {
+    try expectEqual(IslandSoundLevel.magnitude(energy: 0, samples: 512), 0)
+    try expectEqual(IslandSoundLevel.magnitude(energy: 0.0003, samples: 512), 0)
+    try expectEqual(IslandSoundLevel.magnitude(energy: .nan, samples: 512), 0)
+    try expect(IslandSoundLevel.magnitude(energy: 2, samples: 512) > 0)
+}
+
+func checkIslandAirPodsModel() throws {
+    try expectEqual(IslandAirPodsModel(modelUID: "2024 4c", name: "Desk Headphones"), .pro2)
+    try expectEqual(IslandAirPodsModel(modelUID: "0x201B 0x004C", name: "Headphones"), .airPods4ANC)
+    try expectEqual(IslandAirPodsModel(modelUID: "202d 4c", name: "Work Audio"), .max2)
+    try expectEqual(IslandAirPodsModel(modelUID: nil, name: "书桌的 AirPods Pro"), .pro)
+    try expectNil(IslandAirPodsModel(modelUID: "2024 1234", name: "AirPods Pro"))
+    try expectNil(IslandAirPodsModel(modelUID: "2017 4c", name: "Headphones"))
+    try expectNil(IslandAirPodsModel(modelUID: nil, name: "Bluetooth Headphones"))
 }
 
 func checkStatusTransferRates() throws {

@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 
 @MainActor
 final class RunningCatStatusIcon {
@@ -11,8 +12,11 @@ final class RunningCatStatusIcon {
         return (0..<5).compactMap { index in
             let name = String(format: "frame-%03d", index)
             guard let url = bundle.url(forResource: name, withExtension: "png", subdirectory: "RunCat"),
-                  let image = NSImage(contentsOf: url) else { return nil }
-            image.size = NSSize(width: 26.25, height: 15)
+                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let bitmap = CGImageSourceCreateImageAtIndex(source, 0, [
+                      kCGImageSourceShouldCacheImmediately: true,
+                  ] as CFDictionary) else { return nil }
+            let image = NSImage(cgImage: bitmap, size: NSSize(width: 26.25, height: 15))
             image.isTemplate = true
             return image
         }
@@ -23,7 +27,7 @@ final class RunningCatStatusIcon {
     private var frame = 0
     private var timer: Timer?
     private var load = 0.0
-    private var delay: TimeInterval { 0.30 - 0.23 * load.squareRoot() }
+    private var delay: TimeInterval { 0.55 - 0.48 * load }
 
     func attach(to button: NSStatusBarButton?) {
         self.button = button

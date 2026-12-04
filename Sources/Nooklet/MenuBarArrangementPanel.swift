@@ -25,7 +25,9 @@ final class MenuBarArrangementPanel: NSObject {
         button.bezelStyle = .rounded
         let width = min(350, screen.visibleFrame.width - 16)
         description.preferredMaxLayoutWidth = width - 28
-        let stack = makeStack([heading, description, button], spacing: 8)
+        let actions = makeStack([shareSpacer(), button], axis: .horizontal)
+        let stack = makeStack([heading, description, actions], spacing: 8)
+        actions.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         let size = CGSize(width: width, height: stack.fittingSize.height + 24)
         let content = NSVisualEffectView(frame: CGRect(origin: .zero, size: size))
         content.material = .popover

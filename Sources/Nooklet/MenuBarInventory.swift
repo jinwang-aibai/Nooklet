@@ -13,7 +13,7 @@ struct MenuBarApp: Identifiable {
 
     let id: String
     let name: String
-    let icon: NSImage?
+    var icon: NSImage?
     var iconSource: String? = nil
     let system: Bool
     var extras: [MenuBarExtra]
@@ -88,6 +88,15 @@ struct MenuBarInventory: Sendable {
                 return item.frame.isEmpty ? nil : item
             }
         }
+    }
+
+    static func readApplicationMenuItems(_ pid: pid_t) async -> [MenuBarExtra] {
+        await Task.detached(priority: .utility) {
+            guard let bar = element(application(pid), kAXMenuBarAttribute) else { return [] }
+            return children(bar).compactMap { item in
+                frame(item).map { MenuBarExtra(label: "", pid: pid, frame: $0) }
+            }
+        }.value
     }
 
     static func readAgentItems(_ pid: pid_t) async -> [MenuBarExtra] {

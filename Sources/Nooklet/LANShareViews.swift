@@ -42,13 +42,6 @@ func pinShareView(_ child: NSView, to parent: NSView, horizontal: CGFloat = 0, v
 }
 
 @MainActor
-func shareSurface(_ child: NSView, inset: CGFloat, radius: CGFloat, tint: LANSurface.Tint) -> NSView {
-    let view = LANSurface(radius: radius, tint: tint)
-    pinShareView(child, to: view, horizontal: inset, vertical: inset)
-    return view
-}
-
-@MainActor
 final class LANSurface: NSView {
     enum Tint { case muted, accent, plain }
     private let radius: CGFloat
@@ -62,7 +55,26 @@ final class LANSurface: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    private var glass: ToolboxGlassBackground?
+
+    func setGlass(_ enabled: Bool) {
+        guard tint != .accent, (glass != nil) != enabled else { return }
+        if enabled {
+            let background = ToolboxGlassBackground()
+            background.configure(enabled: true, radius: radius * 1.3)
+            background.frame = bounds
+            background.autoresizingMask = [.width, .height]
+            addSubview(background, positioned: .below, relativeTo: nil)
+            glass = background
+        } else {
+            glass?.removeFromSuperview()
+            glass = nil
+        }
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
+        guard glass == nil else { return }
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
         let color: NSColor
         switch tint {

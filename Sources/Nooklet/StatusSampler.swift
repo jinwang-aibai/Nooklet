@@ -135,7 +135,7 @@ private actor StatusProbe {
             lastTemperatures = nil
         }
         if metrics.contains(.cpu) || metrics.contains(.memory) {
-            let sample = system.sample()
+            let sample = system.sample(cpu: metrics.contains(.cpu), memory: metrics.contains(.memory))
             if metrics.contains(.cpu) {
                 var load = 0.0
                 let loadText = getloadavg(&load, 1) == 1 ? String(format: L10n.text("负载 %.2f"), load) : L10n.text("负载 —")
@@ -153,7 +153,7 @@ private actor StatusProbe {
         }
         if metrics.contains(.gpu) {
             let usage = SystemSampler.gpuUsage()
-            let name = gpuName.map { $0.hasPrefix("Apple ") ? String($0.dropFirst(6)) : $0 }
+            let name = dashboardVisible ? gpuName.map { $0.hasPrefix("Apple ") ? String($0.dropFirst(6)) : $0 } : nil
             result.readings[.gpu] = utilization(usage, detail: usage == nil ? L10n.text("使用率不可用") : name ?? L10n.text("图形处理器"),
                                                badge: temperatureLabel(temperatures.gpu))
         }

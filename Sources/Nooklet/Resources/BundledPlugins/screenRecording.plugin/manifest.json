@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "hostAPIVersion": 1,
+  "id": "local.nooklet.screenrecording",
+  "version": "1.0.0",
+  "name": "录屏",
+  "description": "从菜单栏或截图选区开始录制，保存为 MOV 或 MP4。",
+  "template": "screenRecording"
+}

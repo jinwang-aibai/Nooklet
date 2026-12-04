@@ -22,6 +22,16 @@ public enum ProcessSorting: String, Codable, CaseIterable, Sendable {
     case cpu, memory
 }
 
+public enum QuickAction: String, CaseIterable, Identifiable, Sendable {
+    case ejectDisks, copyIP, emptyTrash, quitApps, clipboardHistory, screenRecording
+
+    public var id: String { rawValue }
+}
+
+public enum IslandDisplayMode: String, Codable, CaseIterable, Sendable {
+    case all, primary
+}
+
 public struct StatusMenuOptions: Codable, Equatable, Sendable {
     public var fields: Set<StatusField>
     public var style: StatusStyle
@@ -68,15 +78,26 @@ public struct DisplayPreferences: Codable, Equatable, Sendable {
     public var liveOrder = StatusMetric.menuMetrics
     public var liveOptions: [StatusMetric: StatusMenuOptions] = [:]
 
-    public var island: Set<StatusMetric> = [.cpu, .memory]
+    package var islandMetrics = IslandMetricSlots()
     public var islandEnabled = false
+    public var islandShowsAudio = true
+    public var islandShowsNotifications = true
+    public var islandShowsDeviceConnections = true
+    public var islandShowsPower = true
+    public var islandDisplayMode: IslandDisplayMode = .all
     public var menuIconVisible = true
+    public var quickActionsMenuVisible = true
+    public var disabledQuickActions: Set<String> = []
 
     private enum CodingKeys: String, CodingKey {
         case menu, panelOrder, calendarVisible, processLimit, processSorting, memoryShowsSwap
         case liveMenuEnabled, liveMenu, liveOrder, liveOptions
-        case island, islandEnabled, menuIconVisible
+        case islandMetrics, islandEnabled, islandShowsAudio, islandShowsNotifications, islandDisplayMode, menuIconVisible
+        case islandShowsDeviceConnections, islandShowsPower
+        case quickActionsMenuVisible, disabledQuickActions
     }
+
+    private enum LegacyIslandKeys: String, CodingKey { case island, islandMeasuresSound }
 
     public init() {}
 
@@ -95,15 +116,30 @@ public struct DisplayPreferences: Codable, Equatable, Sendable {
         liveMenu = try values.decodeIfPresent(Set<StatusMetric>.self, forKey: .liveMenu) ?? liveMenu
         liveOrder = try values.decodeIfPresent([StatusMetric].self, forKey: .liveOrder) ?? liveOrder
         liveOptions = try values.decodeIfPresent([StatusMetric: StatusMenuOptions].self, forKey: .liveOptions) ?? liveOptions
-        island = try values.decodeIfPresent(Set<StatusMetric>.self, forKey: .island) ?? island
+        let legacyIsland = try decoder.container(keyedBy: LegacyIslandKeys.self)
+        if let slots = try values.decodeIfPresent(IslandMetricSlots.self, forKey: .islandMetrics) {
+            islandMetrics = slots
+        } else if let saved = try legacyIsland.decodeIfPresent(Set<StatusMetric>.self, forKey: .island) {
+            let metrics = IslandMetricSlots.available.filter(saved.contains)
+            islandMetrics = IslandMetricSlots(left: metrics.first, right: metrics.dropFirst().first)
+        }
         islandEnabled = try values.decodeIfPresent(Bool.self, forKey: .islandEnabled) ?? islandEnabled
+        let savedAudio = try values.decodeIfPresent(Bool.self, forKey: .islandShowsAudio) ?? islandShowsAudio
+        islandShowsAudio = savedAudio || ((try? legacyIsland.decodeIfPresent(Bool.self, forKey: .islandMeasuresSound)) ?? false)
+        islandShowsNotifications = try values.decodeIfPresent(Bool.self, forKey: .islandShowsNotifications) ?? islandShowsNotifications
+        islandShowsDeviceConnections = try values.decodeIfPresent(Bool.self, forKey: .islandShowsDeviceConnections) ?? islandShowsDeviceConnections
+        islandShowsPower = try values.decodeIfPresent(Bool.self, forKey: .islandShowsPower) ?? islandShowsPower
+        islandDisplayMode = try values.decodeIfPresent(IslandDisplayMode.self, forKey: .islandDisplayMode) ?? islandDisplayMode
         menuIconVisible = try values.decodeIfPresent(Bool.self, forKey: .menuIconVisible) ?? menuIconVisible
+        quickActionsMenuVisible = try values.decodeIfPresent(Bool.self, forKey: .quickActionsMenuVisible) ?? quickActionsMenuVisible
+        disabledQuickActions = try values.decodeIfPresent(Set<String>.self, forKey: .disabledQuickActions) ?? disabledQuickActions
     }
 
     public var dashboardOrder: [StatusMetric] { Self.order(panelOrder, allowed: StatusMetric.allCases) }
     public var menuBarOrder: [StatusMetric] { Self.order(liveOrder, allowed: StatusMetric.menuMetrics) }
     public var dashboardMetrics: [StatusMetric] { dashboardOrder.filter(menu.contains) }
     public var menuBarMetrics: [StatusMetric] { menuBarOrder.filter(liveMenu.contains) }
+    public var enabledQuickActions: [QuickAction] { QuickAction.allCases.filter { !disabledQuickActions.contains($0.id) } }
 
     public func options(for metric: StatusMetric) -> StatusMenuOptions {
         var options = liveOptions[metric] ?? StatusMenuOptions(metric: metric)

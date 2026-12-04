@@ -15,9 +15,7 @@ final class StoragePanel: ToolPanel {
 
     override func makeBody() -> NSView {
         browser.attach()
-        let hosting = NSHostingView(rootView: StorageAnalysisView(browser: browser))
-        hosting.sizingOptions = []
-        return hosting
+        return hostPanel(StorageAnalysisView(browser: browser))
     }
 
     override func endUse() { browser.detach() }
@@ -36,18 +34,24 @@ private struct StorageAnalysisView: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(alignment: .leading, spacing: 10) {
-                toolbar
                 if let directory = browser.directory {
+                    toolbar
                     breadcrumb(directory)
                     if let result = browser.result {
-                        statistics(result)
                         results(result)
+                        statistics(result)
                     } else {
                         unavailable
                     }
                     reviewBar
                 } else {
-                    placeholder(L10n.text("选择文件夹或分析个人目录"), image: "internaldrive")
+                    ContentUnavailableView {
+                        Label(L10n.text("选择文件夹或分析个人目录"), systemImage: "internaldrive")
+                    } actions: {
+                        HStack { folderActions }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .toolboxCard()
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
@@ -77,10 +81,7 @@ private struct StorageAnalysisView: View {
                 toolbarButton(L10n.text("前进"), symbol: "chevron.right", enabled: browser.canForward, action: browser.forward)
             }
             Spacer(minLength: 0)
-            Button(L10n.text("分析个人目录"), systemImage: "house") {
-                browser.choose(FileManager.default.homeDirectoryForCurrentUser)
-            }
-            Button(L10n.text("选择文件夹…"), systemImage: "folder", action: chooseFolder).buttonStyle(.borderedProminent)
+            folderActions
             if browser.isScanning {
                 Button(L10n.text("取消分析"), action: browser.cancel)
             } else {
@@ -88,6 +89,13 @@ private struct StorageAnalysisView: View {
             }
         }
         .disabled(browser.isTrashing)
+    }
+
+    @ViewBuilder private var folderActions: some View {
+        Button(L10n.text("分析个人目录"), systemImage: "house") {
+            browser.choose(FileManager.default.homeDirectoryForCurrentUser)
+        }
+        Button(L10n.text("选择文件夹…"), systemImage: "folder", action: chooseFolder).buttonStyle(.borderedProminent)
     }
 
     private func toolbarButton(_ title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -158,10 +166,18 @@ private struct StorageAnalysisView: View {
 
     private func results(_ scan: StorageScan) -> some View {
         GeometryReader { geometry in
-            HStack(spacing: 9) {
-                StorageTreemapView(scan: scan, browser: browser, onReview: reviewItem)
-                    .frame(width: max(0, (geometry.size.width - 9) * 0.56))
-                rankedList(scan.items)
+            if geometry.size.width >= 610 {
+                HSplitView {
+                    StorageTreemapView(scan: scan, browser: browser, onReview: reviewItem)
+                        .frame(minWidth: 220, idealWidth: geometry.size.width * 0.56)
+                    rankedList(scan.items).frame(minWidth: 190)
+                }
+            } else {
+                VStack(spacing: 8) {
+                    StorageTreemapView(scan: scan, browser: browser, onReview: reviewItem)
+                        .frame(height: max(54, geometry.size.height * 0.42))
+                    rankedList(scan.items)
+                }
             }
         }
         .frame(minHeight: 135)
@@ -378,8 +394,9 @@ private struct StorageReviewSheet: View {
             }
             .frame(height: CGFloat(min(250, max(65, items.count * 56))))
             .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
-            Text(L10n.text("可以从废纸篓恢复这些项目。")).font(.callout).foregroundStyle(.secondary)
+            Divider()
             HStack {
+                Text(L10n.text("可以从废纸篓恢复这些项目。")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(L10n.text("取消"), action: onClose).keyboardShortcut(.cancelAction)
                 Button(L10n.text("移到废纸篓"), role: .destructive, action: onTrash).buttonStyle(.borderedProminent)

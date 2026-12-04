@@ -16,6 +16,7 @@ func checkRunningAppGroups() throws {
     let work = try bundle("企业微信.app")
     let assistant = try bundle("企业微信.app/Contents/MacOS/Assistant.app")
     let workCopy = try bundle("企业微信 Copy.app")
+    let separatelyInstalledAssistant = try bundle("Group Containers/WeComAgent/AgentVersions/1/WeComAgentAssistant.app")
     try expect(chat.isOwner)
     try expectFalse(weApp.isOwner)
     try expectEqual(weApp.ownerURL.path, chat.url.path)
@@ -25,6 +26,8 @@ func checkRunningAppGroups() throws {
     try expect(work.groupID(ownerIdentifier: nil) != chat.groupID(ownerIdentifier: nil))
     try expectEqual(workCopy.groupID(ownerIdentifier: "com.tencent.WeWorkMac"),
                     assistant.groupID(ownerIdentifier: "com.tencent.WeWorkMac"))
+    try expectEqual(separatelyInstalledAssistant.groupID(ownerIdentifier: "com.tencent.WeComAgentAssistant"),
+                    work.groupID(ownerIdentifier: "com.tencent.WeWorkMac"))
     try expect(work.groupID(ownerIdentifier: "com.tencent.WeWorkMac") != chat.groupID(ownerIdentifier: "com.tencent.xinWeChat"))
 
     let standalone = try bundle("Backups.app/Standalone.app")

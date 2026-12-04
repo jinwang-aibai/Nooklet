@@ -68,12 +68,21 @@ private struct EjectableVolume: Hashable, Identifiable, Sendable {
 
 @MainActor
 final class DiskEjectModel: ObservableObject {
-    @Published fileprivate var volumes: [EjectableVolume] = []
+    struct EjectCounts {
+        let succeeded: Int
+        let failed: Int
+    }
+
+    @Published private var volumeSnapshot: [EjectableVolume]?
+    @Published private(set) var lastEjectCounts: EjectCounts?
     @Published private(set) var working = false
     @Published private(set) var summary = ""
     private(set) var didEject = false
     @Published private(set) var errors: [String] = []
     private var refreshTask: Task<Void, Never>?
+
+    fileprivate var volumes: [EjectableVolume] { volumeSnapshot ?? [] }
+    var pendingCount: Int? { volumeSnapshot?.count }
 
     func refresh() {
         guard !working else { return }
@@ -81,7 +90,7 @@ final class DiskEjectModel: ObservableObject {
         refreshTask = Task {
             let volumes = await Task.detached { EjectableVolume.mounted() }.value
             guard !Task.isCancelled else { return }
-            self.volumes = volumes
+            self.volumeSnapshot = volumes
         }
     }
 
@@ -94,6 +103,7 @@ final class DiskEjectModel: ObservableObject {
         summary = ""
         didEject = false
         errors = []
+        lastEjectCounts = nil
 
         let result = await Task.detached {
             let targets = volume.map { [$0] } ?? EjectableVolume.mounted()
@@ -108,16 +118,21 @@ final class DiskEjectModel: ObservableObject {
                 }
             }
             let remaining = EjectableVolume.mounted()
-            return (remaining, targets.count - targets.filter { remaining.contains($0) }.count, targets.isEmpty, errors)
+            let mounted = Set(remaining)
+            let failed = targets.filter(mounted.contains).count
+            return (remaining: remaining, succeeded: targets.count - failed, failed: failed, errors: errors)
         }.value
 
-        volumes = result.0
-        errors = result.3
-        didEject = result.1 > 0
-        if result.2 {
+        volumeSnapshot = result.remaining
+        lastEjectCounts = EjectCounts(succeeded: result.succeeded, failed: result.failed)
+        errors = result.errors
+        didEject = result.succeeded > 0
+        if result.succeeded == 0 && result.failed == 0 {
             summary = L10n.text("没有可推出的磁盘")
-        } else if result.1 > 0 {
-            summary = errors.isEmpty ? L10n.text("已推出 %@ 个宗卷", result.1) : L10n.text("部分磁盘未能推出")
+        } else if result.succeeded > 0 {
+            summary = result.failed == 0 ? L10n.text("已推出 %@ 个宗卷", result.succeeded) : L10n.text("部分磁盘未能推出")
+        } else {
+            summary = L10n.text("未能推出磁盘")
         }
         working = false
     }
@@ -135,9 +150,7 @@ final class DiskEjectPanel: ToolPanel {
     required init?(coder: NSCoder) { nil }
 
     override func makeBody() -> NSView {
-        let hosting = NSHostingView(rootView: DiskEjectView(model: model))
-        hosting.sizingOptions = []
-        return hosting
+        return hostPanel(DiskEjectView(model: model))
     }
 
     override func setVisible(_ visible: Bool) {
@@ -158,38 +171,50 @@ private struct DiskEjectView: View {
                 if model.working { ProgressView().controlSize(.small) }
                 Button(L10n.text("刷新"), systemImage: "arrow.clockwise", action: model.refresh)
                     .disabled(model.working)
+            }
+            Group {
+                if model.volumes.isEmpty {
+                    ContentUnavailableView(L10n.text("暂无可推出的磁盘"), systemImage: "externaldrive")
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(model.volumes) { volume in
+                                if volume.id != model.volumes.first?.id { Divider().padding(.leading, 56) }
+                                HStack(spacing: 10) {
+                                    WorkspaceGlyph(symbol: "externaldrive", tint: .accent, size: 32)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(volume.name).font(.subheadline.weight(.semibold))
+                                        Text(volume.url.path).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button(L10n.text("推出"), systemImage: "eject") { Task { await model.eject(volume) } }
+                                        .accessibilityLabel(L10n.text("推出 %@", volume.name))
+                                        .disabled(model.working)
+                                }
+                                .padding(12)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .toolboxCard()
+            if !model.errors.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        ForEach(Array(model.errors.enumerated()), id: \.offset) { _, error in
+                            Label(error, systemImage: "exclamationmark.circle")
+                                .font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 76)
+            }
+            HStack {
+                if !model.summary.isEmpty { Text(model.summary).font(.callout).foregroundStyle(.secondary) }
+                Spacer()
                 Button(L10n.text("推出全部"), systemImage: "eject") { Task { await model.ejectAll() } }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.volumes.isEmpty || model.working)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if model.volumes.isEmpty {
-                        ContentUnavailableView(L10n.text("暂无可推出的磁盘"), systemImage: "externaldrive")
-                            .frame(maxWidth: .infinity, minHeight: 140)
-                    }
-                    ForEach(model.volumes) { volume in
-                        HStack(spacing: 10) {
-                            Image(systemName: "externaldrive").foregroundStyle(Color(nsColor: ToolboxAppearance.blue))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(volume.name).font(.subheadline.weight(.semibold))
-                                Text(volume.url.path).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button(L10n.text("推出"), systemImage: "eject") { Task { await model.eject(volume) } }
-                                .accessibilityLabel(L10n.text("推出 %@", volume.name))
-                                .disabled(model.working)
-                        }
-                        .padding(12)
-                        .toolboxCard()
-                    }
-                    if !model.summary.isEmpty { Text(model.summary).font(.callout).foregroundStyle(.secondary) }
-                    ForEach(Array(model.errors.enumerated()), id: \.offset) { _, error in
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .font(.callout).foregroundStyle(.red).textSelection(.enabled)
-                    }
-                }
-                .padding(1)
             }
         }
         .onReceive(notifications.publisher(for: NSWorkspace.didMountNotification)) { _ in model.refresh() }

@@ -5,13 +5,21 @@ app="$1"
 staging_dir="$2"
 finder_extension="$3"
 finder_entitlements="$4"
+app_entitlements="$5"
 
 sign_bundles() {
+  local media_framework="$app/Contents/Frameworks/MediaRemoteAdapter.framework"
+  if [ -d "$media_framework" ]; then
+    /usr/bin/codesign --force "$@" "$media_framework"
+  fi
   /usr/bin/codesign --force "$@" --entitlements "$finder_entitlements" "$finder_extension"
-  /usr/bin/codesign --force "$@" "$app"
+  /usr/bin/codesign --force "$@" --entitlements "$app_entitlements" "$app"
 }
 
-if [ -n "${NOOKLET_SIGNING_IDENTITY:-}" ]; then
+if [ -n "${NOOKLET_DEVELOPER_ID_SHA1:-}" ]; then
+  sign_bundles --options runtime --timestamp --sign "$NOOKLET_DEVELOPER_ID_SHA1"
+  exit 0
+elif [ -n "${NOOKLET_SIGNING_IDENTITY:-}" ]; then
   sign_bundles --sign "$NOOKLET_SIGNING_IDENTITY"
   exit 0
 fi

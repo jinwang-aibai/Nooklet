@@ -1,5 +1,21 @@
 import SwiftUI
 
+/// A visual group within a tool. The content keeps its own scrolling and focus order.
+struct ToolSection<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 enum WorkspaceTint {
     case accent, neutral, success, warning, danger
 

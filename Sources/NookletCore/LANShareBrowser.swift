@@ -84,7 +84,7 @@ struct LANShareBrowser {
         <title>\(Self.escape(title)) · Nooklet</title><style>\(Self.css)</style></head><body><main>
         <header><a class="brand" href="/" aria-label="Nooklet 共享首页"><span class="brand-mark" aria-hidden="true">↗</span>Nooklet</a>
         \(breadcrumb.isEmpty ? "" : "<nav aria-label=\"目录路径\">\(breadcrumb)</nav>")
-        <h1>\(Self.escape(title))</h1></header>\(content)
+        <h1>\(Self.escape(title))</h1></header><div class="content">\(content)</div>
         </main>\(hasText ? "<script>\(Self.script)</script>" : "")</body></html>
         """.utf8)
     }
@@ -121,12 +121,14 @@ struct LANShareBrowser {
     :root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#182331;--muted:#536276;--line:#e1e5ec;--tint:#edf3ff;--blue:#2152ad;--hover:#f4f7fc;--mark:#182d4a}
     @media(prefers-color-scheme:dark){:root{--bg:#11161e;--card:#1b2430;--ink:#edf3ff;--muted:#afbdd0;--line:#334153;--tint:#233851;--blue:#b2ceff;--hover:#222e3d;--mark:#2b486e}}
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
-    main{width:min(100% - 32px,660px);margin:clamp(22px,5vw,52px) auto}header{margin-bottom:24px;overflow-wrap:anywhere}
+    main{width:min(100% - 32px,960px);margin:clamp(22px,5vw,52px) auto}header{margin-bottom:24px;overflow-wrap:anywhere}
     .brand{display:inline-flex;align-items:center;gap:9px;font-size:13px;font-weight:700;text-decoration:none;color:var(--ink)}
     .brand-mark{display:grid;place-items:center;background:var(--mark);color:#f2f7ff;width:27px;height:27px;border-radius:8px;font-size:16px}
     h1{font-size:clamp(25px,5vw,34px);letter-spacing:-.025em;line-height:1.2;margin:14px 0 0}
     nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:17px;color:var(--muted);font-size:13px}nav a{color:var(--blue);text-underline-offset:3px}nav+h1{margin-top:6px}
-    section{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:0 0 14px}
+    .content{display:grid;gap:16px;align-items:start}.content>section{min-width:0}
+    @media(min-width:760px){.content:has(>section+section){grid-template-columns:minmax(0,3fr) minmax(0,2fr)}header{border-bottom:1px solid var(--line);padding-bottom:20px}}
+    section{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:0}
     .section-head{padding:10px 15px;min-height:47px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line)}
     h2{font-size:14px;margin:0;font-weight:660}.count{color:var(--muted);font-size:12px;white-space:nowrap}
     ul{list-style:none;margin:0;padding:0}li+li{border-top:1px solid var(--line)}

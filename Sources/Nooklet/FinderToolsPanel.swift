@@ -5,6 +5,10 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class FinderToolsPanel: ToolPanel {
+    private final class FlippedDocument: NSView {
+        override var isFlipped: Bool { true }
+    }
+
     private var settings = FinderToolsSettings()
     private var switches: [FinderAction: NSSwitch] = [:]
     private let status = NSTextField(wrappingLabelWithString: "")
@@ -19,24 +23,25 @@ final class FinderToolsPanel: ToolPanel {
         status.textColor = .secondaryLabelColor
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        let quickCopy = NSButton(title: L10n.text("选择文件并复制路径…"), target: self, action: #selector(copyPaths))
         let directory = group(L10n.text("目录操作"), actions: [.newFolder, .newFile, .openTerminal])
-        let copy = group(L10n.text("复制菜单项"), actions: [.copyName, .copyAbsolutePath, .copyRelativePath, .copyEscapedPath, .copyFileURL])
+        let copy = group(L10n.text("复制菜单项"), actions: [.copyName, .copyAbsolutePath, .copyRelativePath, .copyEscapedPath, .copyFileURL], extra: [quickCopy])
         let openWith = group(L10n.text("应用列表"), actions: [.openWith], extra: [
             applications,
             NSButton(title: L10n.text("添加应用…"), target: self, action: #selector(addApplication)),
         ])
-        let quickCopy = NSButton(title: L10n.text("选择文件并复制路径…"), target: self, action: #selector(copyPaths))
-        let groups = [directory, copy, openWith]
-        let statusRow = makeStack([status, manage], axis: .horizontal)
-        let stack = makeStack([statusRow] + groups + [quickCopy], spacing: 18)
-        statusRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        let connection = makeStack([shareIcon("puzzlepiece.extension", size: 16, color: .controlAccentColor),
+                                    status, shareSpacer(), manage], axis: .horizontal, spacing: 10)
+        let service = shareSurface(connection, inset: 12, radius: 10, tint: .muted)
+        let groups = [service, directory, copy, openWith]
+        let stack = makeStack(groups, spacing: 16)
         for group in groups { group.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
 
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        let document = NSView()
+        let document = FlippedDocument()
         scroll.documentView = document
         document.translatesAutoresizingMaskIntoConstraints = false
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -86,28 +91,14 @@ final class FinderToolsPanel: ToolPanel {
         let rows = actions.map(makeRow)
         let cardContent = makeStack(rows + extra, spacing: 0)
         for row in rows { row.widthAnchor.constraint(equalTo: cardContent.widthAnchor).isActive = true }
-        if !extra.isEmpty {
-            cardContent.setCustomSpacing(9, after: rows[0])
+        if let last = rows.last, !extra.isEmpty { cardContent.setCustomSpacing(9, after: last) }
+        if extra.contains(applications) {
             cardContent.setCustomSpacing(9, after: applications)
             applications.widthAnchor.constraint(equalTo: cardContent.widthAnchor).isActive = true
         }
 
-        let card = NSBox()
-        card.boxType = .custom
-        card.cornerRadius = 12
-        card.borderWidth = 0
-        card.fillColor = ToolboxAppearance.card
-        card.contentViewMargins = .zero
-        if let content = card.contentView {
-            cardContent.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(cardContent)
-            NSLayoutConstraint.activate([
-                cardContent.topAnchor.constraint(equalTo: content.topAnchor, constant: 7),
-                cardContent.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -7),
-                cardContent.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 15),
-                cardContent.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -15),
-            ])
-        }
+        let card = makeSurface(radius: 12, tint: .muted)
+        pinShareView(cardContent, to: card, horizontal: 15, vertical: 7)
         let group = makeStack([heading, card], spacing: 7)
         card.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
         return group

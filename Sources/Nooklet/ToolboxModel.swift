@@ -7,14 +7,14 @@ typealias L10n = NookletLocalization
 extension PluginTemplate {
     fileprivate var isBundledOnly: Bool {
         switch self {
-        case .diskEject, .homebrew, .runningApps, .zshConfiguration: true
+        case .quickActions, .diskEject, .homebrew, .runningApps, .zshConfiguration, .presentationAssistant, .screenshot, .screenRecording, .audioRecording, .clipboardHistory: true
         default: false
         }
     }
 
     var isEnabledInToolbox: Bool {
         switch self {
-        case .island, .cooling, .appDiagnostics: false
+        case .appDiagnostics: false
         default: true
         }
     }
@@ -71,6 +71,10 @@ final class ToolboxModel: ObservableObject {
     let homebrew: HomebrewModel
     let zsh: ZshConfigurationModel
     let softwareUpdate = SoftwareUpdateModel()
+    let trash = EmptyTrashModel()
+    let recorder: CaptureRecorder
+    let clipboard: ClipboardHistory
+    let screenshots: ScreenshotController
     private let registry: PluginRegistry
     private let store: LocalJSONStore<DisplayPreferences>
     private let generalStore: LocalJSONStore<GeneralPreferences>
@@ -94,6 +98,9 @@ final class ToolboxModel: ObservableObject {
         disks = DiskEjectModel()
         homebrew = HomebrewModel()
         zsh = ZshConfigurationModel()
+        recorder = CaptureRecorder(paths: paths)
+        clipboard = ClipboardHistory(paths: paths)
+        screenshots = ScreenshotController(paths: paths)
     }
 
     func updateGeneral(_ edit: (inout GeneralPreferences) -> Void) {
@@ -103,6 +110,7 @@ final class ToolboxModel: ObservableObject {
         do {
             try generalStore.save(updated)
             let appearanceChanged = updated.theme != general.theme || updated.customColor != general.customColor
+                || updated.interfaceStyle != general.interfaceStyle
             general = updated
             if appearanceChanged { onAppearanceChange?() }
         } catch {

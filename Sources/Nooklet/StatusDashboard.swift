@@ -4,6 +4,7 @@ import SwiftUI
 
 @MainActor
 struct StatusDashboard: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     static let width: CGFloat = 324
     private static let settingsBarHeight: CGFloat = 38
     private static let tileSpacing: CGFloat = 6
@@ -25,13 +26,9 @@ struct StatusDashboard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            dashboardContent
             if let onSettings {
-                Rectangle()
-                    .fill(Color(nsColor: ToolboxAppearance.rule))
-                    .frame(height: 1)
-                    .accessibilityHidden(true)
                 HStack {
+                    Text(L10n.text("系统状态")).font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button(action: onSettings) {
                         Label(L10n.text("显示设置…"), systemImage: "gearshape")
@@ -43,10 +40,13 @@ struct StatusDashboard: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: Self.settingsBarHeight)
+                .toolboxGlass(enabled: model.general.usesLiquidGlass, radius: 10)
+                Divider()
             }
+            dashboardContent
         }
         .foregroundStyle(Color(nsColor: ToolboxAppearance.ink))
-        .background(Color(nsColor: model.general.tint(ToolboxAppearance.window, amount: 0.045)))
+        .toolboxPopoverAppearance(model.general, reduceTransparency: reduceTransparency)
     }
 
     private var dashboardContent: some View {
@@ -67,9 +67,6 @@ struct StatusDashboard: View {
                                 DashboardMetricCard(metric: metric, reading: sampler.snapshot.readings[metric],
                                                     memoryShowsSwap: preferences.memoryShowsSwap)
                             }
-                            if row.count == 1 {
-                                Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
-                            }
                         }
                     }
                 }
@@ -77,6 +74,7 @@ struct StatusDashboard: View {
             }
             .padding(.horizontal, 7)
             .padding(.top, 7)
+            .environment(\.toolboxGlassEnabled, model.general.usesLiquidGlass && !reduceTransparency)
             .padding(.bottom, 8)
             .foregroundStyle(Color(nsColor: ToolboxAppearance.ink))
         }

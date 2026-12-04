@@ -24,10 +24,10 @@ public struct SystemSampler {
 
     public init() {}
 
-    public mutating func sample() -> SystemSample {
+    public mutating func sample(cpu: Bool = true, memory: Bool = true) -> SystemSample {
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }
-        return SystemSample(cpuUsage: cpuUsage(host: host), memory: memoryUsage(host: host))
+        return SystemSample(cpuUsage: cpu ? cpuUsage(host: host) : nil, memory: memory ? memoryUsage(host: host) : nil)
     }
 
     private mutating func cpuUsage(host: host_t) -> Double? {

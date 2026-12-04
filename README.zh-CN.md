@@ -79,6 +79,8 @@ open .build/app/Nooklet.app
 
 运行 `./scripts/build-dmg.sh` 可在 `.build/distribution/` 生成安装包。也可以传入目标目录。脚本默认使用本机开发签名，可用 `NOOKLET_SIGNING_IDENTITY` 指定钥匙串里的签名身份。
 
+运行 `./scripts/build-dmg.sh --developer-id` 可使用 Developer ID Application 证书签名应用和磁盘映像，生成的 DMG 位于 `.build/distribution/developer-id/`。
+
 <details>
 <summary>隔离开发环境与测试内网共享</summary>
 

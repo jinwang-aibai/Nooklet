@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "hostAPIVersion": 1,
+  "id": "local.nooklet.quick-actions",
+  "version": "1.0.0",
+  "name": "快捷操作",
+  "description": "管理扳手图标和弹窗中的快捷工具。",
+  "template": "quickActions"
+}

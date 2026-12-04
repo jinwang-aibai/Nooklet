@@ -8,12 +8,20 @@ func checkGeneralPreferences() throws {
     let store = LocalJSONStore<GeneralPreferences>(url: paths.generalPreferencesURL)
 
     var preferences = try store.load() ?? GeneralPreferences()
+    try expectEqual(preferences.interfaceStyle, .classic)
+    let legacy = Data(#"{"theme":"black","language":"en","customColor":12345}"#.utf8)
+    let migrated = try JSONDecoder().decode(GeneralPreferences.self, from: legacy)
+    try expectEqual(migrated.interfaceStyle, .classic)
+    try expectEqual(migrated.theme, .black)
+    try expectEqual(migrated.language, .english)
+    try expectEqual(migrated.customColor, 12345)
     try expectEqual(preferences.theme, .system)
     try expectEqual(preferences.language, .system)
     try expectEqual(preferences.language.resolved(preferredLanguages: ["ja", "en-GB"]), .english)
     try expectEqual(preferences.language.resolved(preferredLanguages: ["zh-Hant", "en"]), .simplifiedChinese)
     try expectEqual(preferences.language.resolved(preferredLanguages: []), .simplifiedChinese)
 
+    preferences.interfaceStyle = .liquidGlass
     preferences.language = .english
     preferences.theme = .custom
     preferences.customColor = 0xCE336B

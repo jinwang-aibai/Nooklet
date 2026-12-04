@@ -45,11 +45,9 @@ final class MenuBarPanel: ToolPanel {
     override func makeBody() -> NSView {
         manager.onChange = { [weak self] in self?.render() }
         render()
-        let hosting = NSHostingView(rootView: MenuBarManagementView(presentation: presentation) { [weak self] action in
+        return hostPanel(MenuBarManagementView(presentation: presentation) { [weak self] action in
             self?.perform(action)
         })
-        hosting.sizingOptions = []
-        return hosting
     }
 
     override func setVisible(_ visible: Bool) { manager.setWatching(visible) }
@@ -163,7 +161,6 @@ struct MenuBarManagementView: View {
             ScrollView {
                 managementContent.frame(minHeight: viewport.size.height, alignment: .topLeading)
             }
-            .scrollIndicators(.hidden)
         }
         .coordinateSpace(name: boardSpace)
         .onPreferenceChange(GroupFrames.self) { groupFrames = $0 }
@@ -187,6 +184,10 @@ struct MenuBarManagementView: View {
 
     private var managementContent: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Toggle(L10n.text("显示 Nooklet 主图标"), isOn: Binding(get: { state.menuIconVisible }, set: { send(.showMenuIcon($0)) }))
+                .toggleStyle(.switch).controlSize(.mini)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
             if state.access == .ready { controls }
             if let issue = state.issue {
                 Label(issue, systemImage: "exclamationmark.circle")
@@ -205,8 +206,7 @@ struct MenuBarManagementView: View {
             case .unavailable(let reason):
                 accessCard(L10n.text("菜单栏管理不可用"), detail: reason) { EmptyView() }
             }
-            Toggle(L10n.text("显示 Nooklet 主图标"), isOn: Binding(get: { state.menuIconVisible }, set: { send(.showMenuIcon($0)) }))
-                .toggleStyle(.checkbox)
+
         }
         .padding(.vertical, 2)
     }
@@ -232,9 +232,10 @@ struct MenuBarManagementView: View {
                 send(.enable($0))
             }))
             .labelsHidden()
-            .toggleStyle(.switch)
+            .toggleStyle(.switch).controlSize(.mini)
         }
-        .padding(12)
+        .controlSize(.small)
+        .padding(10)
         .toolboxCard()
     }
 
@@ -309,25 +310,22 @@ struct MenuBarManagementView: View {
     private func groupCard(_ group: MenuBarVisibility, items: [MenuBarManagementPresentation.Item]) -> some View {
         let targeted = dropGroup == group
         let shape = RoundedRectangle(cornerRadius: 10)
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Label(group.title, systemImage: group.symbol)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(targeted ? accent : Color(nsColor: ToolboxAppearance.ink))
-                    Text("\(items.count)")
-                        .font(.caption.monospacedDigit()).foregroundStyle(secondary)
-                        .accessibilityLabel(L10n.text("%@ 个应用", items.count))
-                }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label(group.title, systemImage: group.symbol)
+                    .font(.headline)
+                    .foregroundStyle(targeted ? accent : Color(nsColor: ToolboxAppearance.ink))
                 Text(group.detail).font(.caption).foregroundStyle(secondary)
+                Spacer()
+                Text("\(items.count)").font(.caption.monospacedDigit()).foregroundStyle(secondary)
+                    .accessibilityLabel(L10n.text("%@ 个应用", items.count))
             }
-            .frame(width: 115, alignment: .leading)
-            Divider().frame(height: 28).accessibilityHidden(true)
+            Divider()
             if items.isEmpty {
                 Text(L10n.text("暂无应用"))
                     .font(.caption)
                     .foregroundStyle(secondary)
-                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 6)], spacing: 6) {
                     ForEach(items) { item in appTile(item) }
@@ -337,8 +335,9 @@ struct MenuBarManagementView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
-        .background(targeted ? Color(nsColor: ToolboxAppearance.selection) : Color(nsColor: ToolboxAppearance.card), in: shape)
-        .overlay { shape.strokeBorder(targeted ? accent : Color(nsColor: ToolboxAppearance.rule)).allowsHitTesting(false) }
+        .background(targeted ? Color(nsColor: ToolboxAppearance.selection) : .clear, in: shape)
+        .toolboxCard(radius: 10)
+        .overlay { if targeted { shape.strokeBorder(accent).allowsHitTesting(false) } }
         .background {
             GeometryReader { proxy in
                 let frame = proxy.frame(in: .named(boardSpace))

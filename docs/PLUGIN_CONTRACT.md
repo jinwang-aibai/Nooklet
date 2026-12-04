@@ -14,9 +14,9 @@
 | `version` | 三段非负整数，例如 `1.2.0`；各段最多 `999999`，除数字 `0` 外不能有前导零 |
 | `name` | 非空，最多 80 个字符 |
 | `description` | 最多 1000 个字符 |
-| template | systemStatus、ipLookup、storageAnalysis、lanShare、menuBar、cooling、finderTools、appDiagnostics 或 island |
+| template | systemStatus、ipLookup、storageAnalysis、lanShare、menuBar、finderTools、appDiagnostics 或 island |
 
-`cooling`、`appDiagnostics` 和 `island` 的清单可读取，对应的工具箱入口暂未开放。
+`appDiagnostics` 的清单可读取，对应的工具箱入口暂未开放。
 
 清单最多 64 KiB，符号链接来源被拒绝。插件 ID 不能直接变成任意路径，实际安装路径固定在宿主的 `Plugins` 子目录中。
 

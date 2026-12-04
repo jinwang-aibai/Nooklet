@@ -79,6 +79,8 @@ open .build/app/Nooklet.app
 
 Run `./scripts/build-dmg.sh` to package the app in `.build/distribution/`. Pass an output directory to save it elsewhere. The scripts use a local development signature by default. Set `NOOKLET_SIGNING_IDENTITY` to select a signing identity from your keychain.
 
+To sign the app and disk image for distribution, run `./scripts/build-dmg.sh --developer-id`. The signed DMG is written to `.build/distribution/developer-id/`.
+
 <details>
 <summary>Local development and network sharing tests</summary>
 

@@ -15,9 +15,7 @@ final class IPPanel: ToolPanel {
     required init?(coder: NSCoder) { nil }
 
     override func makeBody() -> NSView {
-        let hosting = NSHostingView(rootView: IPDiagnosticsView(model: diagnostics))
-        hosting.sizingOptions = []
-        return hosting
+        return hostPanel(IPDiagnosticsView(model: diagnostics))
     }
 
     override func endUse() { diagnostics.cancelAll() }
@@ -26,51 +24,77 @@ final class IPPanel: ToolPanel {
 @MainActor
 private struct IPDiagnosticsView: View {
     @ObservedObject var model: IPDiagnosticsModel
+    private enum Page: String, CaseIterable { case addresses = "IP 地址", diagnostics = "网络诊断" }
+    @State private var page = Page.addresses
     @State private var targetName = ""
     @State private var targetURL = ""
     private let speedTint = Color(red: 0.02, green: 0.64, blue: 0.69)
     private let columns = Array(repeating: GridItem(.flexible(minimum: 120), spacing: 14), count: 2)
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 13) {
-            HStack {
-                Spacer()
-                Button {
-                    model.toggleHidden()
-                } label: {
-                    Image(systemName: model.hidden ? "eye.slash" : "eye").frame(width: 15)
+        VStack(alignment: .leading, spacing: 13) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    pagePicker
+                    Spacer()
+                    actions.fixedSize()
                 }
-                .accessibilityLabel(model.hidden ? L10n.text("显示 IP 地址") : L10n.text("隐藏 IP 地址"))
-                .help(model.hidden ? L10n.text("显示 IP 地址") : L10n.text("隐藏 IP 地址"))
-                Button(model.state(.ip) == .running ? L10n.text("取消检测") : L10n.text("检测 IP"), systemImage: "arrow.clockwise") {
-                    model.run(.ip)
-                }.buttonStyle(.borderedProminent)
-                Button(model.copied ? L10n.text("已复制") : L10n.text("复制结果"), systemImage: model.copied ? "checkmark" : "doc.on.doc") {
-                    model.copyResults()
-                }.disabled(model.local.isEmpty && model.exits.isEmpty && model.download.isEmpty
-                           && model.upload.isEmpty && model.candidates.isEmpty && model.resolvers.isEmpty && model.connectivity.isEmpty)
+                VStack(alignment: .leading, spacing: 10) {
+                    pagePicker
+                    actions
+                }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 17) {
-                    section(L10n.text("网络测速"), icon: "speedometer", check: .speed, action: L10n.text("开始测速")) { speedCard }
-                    section(L10n.text("公网 IP"), icon: "globe", showsIPProgress: true) { publicCard }
-                    section(L10n.text("本地局域网 IP"), icon: "wifi.router") { localCard }
-                    section(L10n.text("网络连通性"), icon: "point.3.connected.trianglepath.dotted", check: .connectivity) { connectivityCard }
-                    section(L10n.text("WebRTC 泄露测试"), icon: "globe.badge.chevron.backward", check: .webRTC) { webRTCCard }
-                    section(L10n.text("DNS 泄露测试"), icon: "shield.lefthalf.filled", check: .dns) { dnsCard }
+                    if page == .addresses {
+                        section(L10n.text("公网 IP"), icon: "globe", showsIPProgress: true) { publicCard }
+                        section(L10n.text("本地局域网 IP"), icon: "wifi.router") { localCard }
+                    } else {
+                        section(L10n.text("网络测速"), icon: "speedometer", check: .speed, action: L10n.text("开始测速")) { speedCard }
+                        section(L10n.text("网络连通性"), icon: "point.3.connected.trianglepath.dotted", check: .connectivity) { connectivityCard }
+                        section(L10n.text("WebRTC 泄露测试"), icon: "globe.badge.chevron.backward", check: .webRTC) { webRTCCard }
+                        section(L10n.text("DNS 泄露测试"), icon: "shield.lefthalf.filled", check: .dns) { dnsCard }
+                    }
                     Label(L10n.text("公网、归属地、测速、连通性和泄露检测会访问相应外部服务。局域网地址仅在本机读取。"), systemImage: "lock.shield")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                .padding(.trailing, 9)
+                .padding(.horizontal, 1)
                 .padding(.bottom, 3)
             }
+            .id(page)
         }
         .overlay(alignment: .bottomTrailing) {
             if let probe = model.webRTCProbe {
                 ProbeWebView(view: probe.view).frame(width: 2, height: 2)
                     .opacity(0.01).allowsHitTesting(false).accessibilityHidden(true)
             }
+        }
+    }
+
+    private var pagePicker: some View {
+        Picker(L10n.text("IP 查询"), selection: $page) {
+            ForEach(Page.allCases, id: \.self) { Text(L10n.text($0.rawValue)).tag($0) }
+        }
+        .labelsHidden().pickerStyle(.segmented).fixedSize()
+    }
+
+    private var actions: some View {
+        HStack(spacing: 6) {
+            Button {
+                model.toggleHidden()
+            } label: {
+                Image(systemName: model.hidden ? "eye.slash" : "eye").frame(width: 15)
+            }
+            .accessibilityLabel(model.hidden ? L10n.text("显示 IP 地址") : L10n.text("隐藏 IP 地址"))
+            .help(model.hidden ? L10n.text("显示 IP 地址") : L10n.text("隐藏 IP 地址"))
+            Button(model.state(.ip) == .running ? L10n.text("取消检测") : L10n.text("检测 IP"), systemImage: "arrow.clockwise") {
+                model.run(.ip)
+            }.buttonStyle(.borderedProminent)
+            Button(model.copied ? L10n.text("已复制") : L10n.text("复制结果"), systemImage: model.copied ? "checkmark" : "doc.on.doc") {
+                model.copyResults()
+            }.disabled(model.local.isEmpty && model.exits.isEmpty && model.download.isEmpty
+                       && model.upload.isEmpty && model.candidates.isEmpty && model.resolvers.isEmpty && model.connectivity.isEmpty)
         }
     }
 

@@ -3,6 +3,18 @@ import NookletCore
 import SwiftUI
 
 extension GeneralPreferences {
+    static var supportsLiquidGlass: Bool {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) { return true }
+        #endif
+        return false
+    }
+
+    @MainActor var usesLiquidGlass: Bool {
+        interfaceStyle == .liquidGlass && Self.supportsLiquidGlass
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
+
     var appearance: NSAppearance? {
         switch theme {
         case .system, .custom: nil
@@ -26,16 +38,17 @@ extension GeneralPreferences {
 }
 
 enum ToolboxAppearance {
-    static let window = adaptive("Window", light: 0xF7F9FC, dark: 0x161C26)
-    static let sidebar = adaptive("Sidebar", light: 0xEDF1F7, dark: 0x111721)
-    static let card = adaptive("Card", light: 0xFFFFFF, dark: 0x202A38)
-    static let raised = adaptive("Raised", light: 0xF0F4FA, dark: 0x283447)
-    static let ink = adaptive("Ink", light: 0x1D293D, dark: 0xECF2FC)
-    static let secondary = adaptive("Secondary", light: 0x536379, dark: 0xB1BED2)
-    static let rule = adaptive("Rule", light: 0xD8E0EB, dark: 0x37465B)
-    static let selection = adaptive("Selection", light: 0xDDEAFE, dark: 0x283E60)
-    static let blue = adaptive("Blue", light: 0x1656C8, dark: 0x8AB7FF)
-    static let blueFill = rgb(0x2457B1)
+    static let window = NSColor.windowBackgroundColor
+    static let card = NSColor.controlBackgroundColor
+    static let raised = NSColor(name: nil) { appearance in
+        isDark(appearance) ? .quaternarySystemFill : .windowBackgroundColor
+    }
+    static let ink = NSColor.labelColor
+    static let secondary = NSColor.secondaryLabelColor
+    static let rule = NSColor.separatorColor
+    static let selection = NSColor.controlAccentColor.withAlphaComponent(0.16)
+    static let blue = NSColor.controlAccentColor
+    static let blueFill = NSColor.controlAccentColor
     static let green = adaptive("Green", light: 0x398E21, dark: 0x86CC63)
     static let orange = adaptive("Orange", light: 0xCC4E06, dark: 0xFF9858)
     static let amber = adaptive("Amber", light: 0xA96200, dark: 0xF1B657)
@@ -60,15 +73,145 @@ enum ToolboxAppearance {
     }
 }
 
+/// The controls stay in their original view hierarchy when the material changes.
+@MainActor
+final class ToolboxGlassBackground: NSView {
+    private var effect: NSView?
+
+    func configure(enabled: Bool, radius: CGFloat) {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), enabled {
+            guard effect == nil else { return }
+            let glass = NSGlassEffectView()
+            glass.style = .clear
+            glass.cornerRadius = radius
+            wantsLayer = true
+            layer?.cornerRadius = radius
+            layer?.cornerCurve = .continuous
+            layer?.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+            layer?.borderWidth = 0.5
+            glass.setAccessibilityElement(false)
+            pinShareView(glass, to: self)
+            effect = glass
+            return
+        }
+        #endif
+        effect?.removeFromSuperview()
+        effect = nil
+        layer?.borderWidth = 0
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Behind-window blending gives clear glass a live, softened image of what is beneath the window.
+@MainActor
+final class ToolboxBackdrop: NSVisualEffectView {
+    private let contrastWash = NSView()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        blendingMode = .behindWindow
+        material = .hudWindow
+        state = .active
+        contrastWash.wantsLayer = true
+        pinShareView(contrastWash, to: self)
+        updateContrast()
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateContrast()
+    }
+
+    private func updateContrast() {
+        // Keep the blur at full strength so small text in a window behind us dissolves.
+        let dark = ToolboxAppearance.isDark(effectiveAppearance)
+        let wash = dark ? NSColor.black.withAlphaComponent(0.40) : NSColor.white.withAlphaComponent(0.20)
+        contrastWash.layer?.backgroundColor = wash.cgColor
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct PopoverBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> ToolboxBackdrop { ToolboxBackdrop() }
+    func updateNSView(_ view: ToolboxBackdrop, context: Context) {}
+}
+
+private enum ToolboxGlassKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var toolboxGlassEnabled: Bool {
+        get { self[ToolboxGlassKey.self] }
+        set { self[ToolboxGlassKey.self] = newValue }
+    }
+}
+
+private struct ToolboxCardBackground: View {
+    @Environment(\.toolboxGlassEnabled) private var glass
+    @Environment(\.displayScale) private var scale
+    let radius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: glass ? radius * 1.3 : radius)
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), glass {
+            Color.clear.glassEffect(.clear, in: shape)
+                .overlay {
+                    let rim = LinearGradient(colors: [.white.opacity(0.46), .white.opacity(0.10), .white.opacity(0.25)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing)
+                    shape.strokeBorder(rim, lineWidth: 1 / scale)
+                }
+        } else {
+            classic(shape)
+        }
+        #else
+        classic(shape)
+        #endif
+    }
+
+    private func classic(_ shape: RoundedRectangle) -> some View {
+        shape.fill(Color(nsColor: ToolboxAppearance.card))
+            .overlay { shape.strokeBorder(Color(nsColor: ToolboxAppearance.rule)) }
+    }
+}
+
 extension View {
-    func toolboxCard(radius: CGFloat = 11) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius)
-        return background(Color(nsColor: ToolboxAppearance.card), in: shape)
-            .overlay {
-                shape.strokeBorder(Color(nsColor: ToolboxAppearance.rule))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+    func toolboxPopoverAppearance(_ general: GeneralPreferences, reduceTransparency: Bool) -> some View {
+        let glass = general.usesLiquidGlass && !reduceTransparency
+        return environment(\.toolboxGlassEnabled, glass)
+            .background {
+                if glass {
+                    PopoverBackdrop()
+                } else {
+                    Color(nsColor: general.tint(ToolboxAppearance.window, amount: 0.045))
+                }
             }
+    }
+
+    @ViewBuilder
+    func toolboxGlass(enabled: Bool, radius: CGFloat) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *), enabled {
+            glassEffect(.clear, in: RoundedRectangle(cornerRadius: radius))
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    func toolboxCard(radius: CGFloat = 11) -> some View {
+        background {
+            ToolboxCardBackground(radius: radius).allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
 

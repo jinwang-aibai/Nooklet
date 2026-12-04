@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "hostAPIVersion": 1,
+  "id": "local.nooklet.audiorecording",
+  "version": "1.0.0",
+  "name": "录音",
+  "description": "可单独或同时录制电脑声音和麦克风，保存为 M4A。",
+  "template": "audioRecording"
+}

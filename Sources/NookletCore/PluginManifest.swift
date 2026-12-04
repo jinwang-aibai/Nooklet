@@ -22,10 +22,11 @@ public enum PluginError: LocalizedError {
 public enum PluginTemplate: String, CaseIterable, Sendable {
     case countdown
     case systemStatus
+    case quickActions
     case ipLookup
     case storageAnalysis
-    case lanShare, menuBar, cooling, finderTools, appDiagnostics, island
-    case diskEject, homebrew, runningApps, zshConfiguration
+    case lanShare, menuBar, finderTools, appDiagnostics, island
+    case diskEject, homebrew, runningApps, zshConfiguration, presentationAssistant, screenshot, screenRecording, audioRecording, clipboardHistory
 }
 
 public struct PluginManifest: Codable, Equatable, Sendable, Identifiable {

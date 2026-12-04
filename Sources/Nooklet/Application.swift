@@ -18,14 +18,21 @@ enum NookletMain {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var model: ToolboxModel?
     private var statusItem: NSStatusItem?
+    private var popoverSource: ClipboardPasteTarget?
+    private var clipboardPicker: ClipboardPicker?
+    private var quickActionsItem: NSStatusItem?
+    private let recordingSetup = RecordingSetupWindow()
+    private let recordingStatus = RecordingStatusItem()
     private let catIcon = RunningCatStatusIcon()
     private let liveStatusItem = LiveStatusItem()
     private var windowController: ToolboxWindowController?
     private var popover: NSPopover?
     private weak var popoverAnchor: NSView?
+    private var trackedMenus = Set<ObjectIdentifier>()
     private var livePreviewVisible = false
     private var island: IslandController?
-    private var islandMetrics: Set<StatusMetric> = []
+    private var demoIsland: IslandController?
+    private var activeIsland: IslandController? { island ?? demoIsland }
     private let sampler = StatusSampler()
     private var startupError: Error?
     private var startupURLs: [URL] = []
@@ -35,6 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self, selector: #selector(accessibilityDisplayChanged),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil
         )
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(placeIsland), name: name, object: nil)
+        }
+        for name in [NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(menuTracking(_:)), name: name, object: nil)
+        }
         NSApp.servicesProvider = self
         sampler.onUpdate = { [weak self] in self?.renderReadings() }
         do {
@@ -48,14 +61,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             model = instance
             applyAppearance()
             try instance.restore()
+            instance.screenshots.onError = { [weak self] error in self?.showError(error) }
+            instance.screenshots.onCapture = { [weak self] in self?.closePopover() }
+            instance.recorder.onFailure = { [weak self] message in self?.showError(RecordingError.message(message)) }
+            instance.screenshots.onRecord = { [weak recorder = instance.recorder] rect, previousApp in
+                guard let recorder, !recorder.busy else { return false }
+                recorder.start(.screen, region: rect, returningTo: previousApp)
+                return true
+            }
+            instance.screenshots.start()
+            recordingStatus.observe(instance.recorder)
+            clipboardPicker = ClipboardPicker(history: instance.clipboard)
+            instance.clipboard.onShow = { [weak self] in
+                guard let self else { return }
+                let source = popover?.isShown == true ? popoverSource : ClipboardPasteTarget.frontmost()
+                closePopover()
+                clipboardPicker?.show(returningTo: source)
+            }
+            instance.clipboard.registerShortcut()
+            Task { await instance.clipboard.load() }
             instance.menuBar.onSettings = { [weak self] in self?.show(.menuBar) }
-            instance.menuBar.start()
+            instance.menuBar.onIslandPlacementChange = { [weak self] in self?.updateIslandMenuBarPlacement() }
         } catch {
             startupError = error
         }
         makeMainMenu()
         makeStatusItem()
-        if startupError == nil { refresh() }
+        if startupError == nil {
+            makeQuickActionsItem()
+            refresh()
+            model?.menuBar.start()
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         if startupURLs.isEmpty || CommandLine.arguments.contains("--show-window") || model?.preferences.menuIconVisible == false {
@@ -67,6 +103,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationDidBecomeActive(_ notification: Notification) { model?.recorder.assistant.checkPermission() }
+
+    func applicationDidResignActive(_ notification: Notification) { ShortcutInput.shared.finish(nil) }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
@@ -82,9 +122,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             alert.addButton(withTitle: L10n.text("退出 Nooklet")).hasDestructiveAction = true
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }
-        guard model.homebrew.busy else { return .terminateNow }
+        let media = model.recorder
+        guard model.homebrew.busy || media.busy else { return .terminateNow }
         Task {
+            media.stop()
             await model.homebrew.cancelAndWait()
+            while media.busy { try? await Task.sleep(for: .milliseconds(100)) }
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -186,17 +229,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItem = item
     }
 
+    private func makeQuickActionsItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.autosaveName = "Nooklet.QuickActions"
+        let title = L10n.text("快捷操作")
+        let image = NSImage(systemSymbolName: "wrench.fill", accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        image?.isTemplate = true
+        item.button?.image = image
+        item.button?.setAccessibilityLabel(title)
+        item.button?.toolTip = title
+        item.button?.target = self
+        item.button?.action = #selector(quickActionsClicked(_:))
+        item.button?.sendAction(on: .leftMouseUp)
+        quickActionsItem = item
+    }
+
     @objc private func statusItemClicked(_ button: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
-            popover?.performClose(nil)
+            let source = popover?.isShown == true ? popoverSource : ClipboardPasteTarget.frontmost()
+            closePopover()
             let menu = NSMenu()
             let tools = menu.addItem(withTitle: L10n.text("打开 Nooklet 设置…"), action: #selector(showToolbox), keyEquivalent: ",")
             tools.target = self
-            if model != nil {
+            if let model {
                 let updates = menu.addItem(withTitle: L10n.text("检查更新…"), action: #selector(checkForUpdates), keyEquivalent: "")
                 updates.target = self
                 let eject = menu.addItem(withTitle: L10n.text("一键推出磁盘"), action: #selector(ejectAllDisks), keyEquivalent: "")
                 eject.target = self
+                let islandItem = menu.addItem(withTitle: L10n.text("显示灵动岛"), action: #selector(toggleIsland), keyEquivalent: "")
+                islandItem.target = self
+                islandItem.state = model.preferences.islandEnabled ? .on : .off
+                let demo = menu.addItem(withTitle: L10n.text("演示助手"), action: #selector(togglePresentation), keyEquivalent: "")
+                demo.target = self
+                demo.state = model.recorder.assistant.enabled ? .on : .off
+                let screenshots = NSMenuItem(title: L10n.text("截图"), action: nil, keyEquivalent: "")
+                let captureMenu = NSMenu()
+                for mode in ScreenshotMode.allCases {
+                    let item = captureMenu.addItem(withTitle: mode.title, action: #selector(captureScreen(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.tag = mode.rawValue
+                }
+                screenshots.submenu = captureMenu
+                menu.addItem(screenshots)
+                let clipboard = menu.addItem(withTitle: L10n.text("剪贴板历史"), action: #selector(showClipboard(_:)), keyEquivalent: "")
+                clipboard.target = self
+                clipboard.representedObject = source
+                for (index, kind) in [CaptureRecorder.Kind.screen, .microphone].enumerated() {
+                    let recording = model.recorder.active == kind
+                    let pending = (model.recorder.selectingRegion || model.recorder.preparing) && model.recorder.lastKind == kind
+                    let title = pending ? L10n.text("取消录制") : (recording ? kind.stopTitle : kind.title)
+                    let item = menu.addItem(withTitle: title, action: recording || pending ? #selector(stopMedia) : #selector(recordMedia(_:)), keyEquivalent: "")
+                    item.tag = index
+                    item.target = self
+                    if model.recorder.stopping || (!recording && !pending && model.recorder.busy) { item.action = nil }
+                }
                 menu.addItem(.separator())
                 for (title, kind) in [
                     (L10n.text("磁盘推出…"), PluginTemplate.diskEject), (L10n.text("Homebrew 管理…"), .homebrew),
@@ -208,11 +295,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
             }
             menu.addItem(.separator())
-            let importItem = menu.addItem(withTitle: L10n.text("导入本地插件…"), action: #selector(importPlugin), keyEquivalent: "")
-            importItem.target = self
-            let data = menu.addItem(withTitle: L10n.text("打开数据目录"), action: #selector(openDataDirectory), keyEquivalent: "")
-            data.target = self
-            menu.addItem(.separator())
             let quit = menu.addItem(withTitle: L10n.text("退出 Nooklet"), action: #selector(quitApplication), keyEquivalent: "")
             quit.target = self
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY - 4), in: button)
@@ -223,30 +305,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func showStatus(from anchor: NSView, edge: NSRectEdge, showsSettingsLink: Bool = true) {
         if let startupError { showError(startupError); return }
-        guard let model, anchor.window != nil else { return }
-        if let popover, popover.isShown {
-            let sameAnchor = popoverAnchor === anchor
-            popover.performClose(nil)
-            if sameAnchor { return }
-        }
+        guard let model else { return }
         let openSettings: (() -> Void)? = showsSettingsLink ? { [weak self] in self?.show(.systemStatus) } : nil
         let view = StatusDashboard(model: model, sampler: sampler, onSettings: openSettings)
+        let size = dashboardSize(model.preferences, on: anchor.window?.screen, showsSettingsLink: showsSettingsLink)
+        presentPopover(view, from: anchor, edge: edge, size: size)
+        renderReadings()
+    }
+
+    @objc private func quickActionsClicked(_ button: NSStatusBarButton) {
+        guard let model, model.preferences.quickActionsMenuVisible else { return }
+        let view = QuickActionsPopover(model: model, onRecord: { [weak self] in
+            self?.closePopover()
+            model.recorder.start(.screen)
+        }, onSettings: { [weak self] in self?.show(.quickActions) })
+        presentPopover(view, from: button, edge: .minY)
+    }
+
+    private func presentPopover<Content: View>(_ view: Content, from anchor: NSView, edge: NSRectEdge, size: NSSize? = nil) {
+        guard anchor.window != nil else { return }
+        let source = popover?.isShown == true ? popoverSource : ClipboardPasteTarget.frontmost()
+        if popover?.isShown == true {
+            let sameAnchor = popoverAnchor === anchor
+            closePopover()
+            if sameAnchor { return }
+        }
         let popover = NSPopover()
         popover.delegate = self
         popover.behavior = .transient
         popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let hosting = NSHostingController(rootView: view)
-        hosting.sizingOptions = []
+        hosting.sizingOptions = size == nil ? .preferredContentSize : []
         popover.contentViewController = hosting
         popover.appearance = NSApp.appearance
-        popover.contentSize = dashboardSize(model.preferences, on: anchor.window?.screen,
-                                            showsSettingsLink: showsSettingsLink)
+        let availableSize = anchor.window?.screen?.visibleFrame.size ?? NSSize(width: 400, height: 400)
+        popover.contentSize = size ?? hosting.sizeThatFits(in: availableSize)
+        popoverSource = source
         popoverAnchor = anchor
         self.popover = popover
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
+        updateIslandMenuBarPlacement()
         configureSampling()
-        renderReadings()
+    }
+
+    private func closePopover() {
+        let closing = popover
+        popoverSource = nil
+        popover = nil
+        popoverAnchor = nil
+        closing?.close()
+        updateIslandMenuBarPlacement()
     }
 
     private func applyAppearance() {
@@ -266,7 +375,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let closed = notification.object as? NSPopover, closed === popover {
             popover = nil
             popoverAnchor = nil
+            popoverSource = nil
         }
+        updateIslandMenuBarPlacement()
         configureSampling()
     }
 
@@ -279,21 +390,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                                 showsSettingsLink: view.onSettings != nil)
         }
         statusItem?.isVisible = preferences.menuIconVisible
+        if !preferences.quickActionsMenuVisible, let button = quickActionsItem?.button, popoverAnchor === button {
+            closePopover()
+        }
+        quickActionsItem?.isVisible = preferences.quickActionsMenuVisible
         updateCatAnimation()
         liveStatusItem.configure(enabled: preferences.liveMenuEnabled && !preferences.menuBarMetrics.isEmpty) { [weak self] anchor in
             self?.statusItemClicked(anchor)
         }
-        let desired = PluginTemplate.island.isEnabledInToolbox && preferences.islandEnabled ? preferences.island : []
-        if desired != islandMetrics {
-            island?.close()
-            island = nil
-            islandMetrics = desired
-            if !desired.isEmpty {
-                let instance = IslandController(metrics: desired)
+        model.menuBar.watchIslandPlacement(preferences.islandEnabled)
+        if preferences.islandEnabled {
+            removeDemoIsland()
+            if island == nil {
+                let instance = IslandController()
                 instance.onOpen = { [weak self] in self?.show(.island) }
                 island = instance
             }
+            island?.configure(preferences)
+        } else {
+            island?.close()
+            island = nil
+            if let demoIsland { demoIsland.configure(demoPreferences(preferences)) }
         }
+        updateIslandMenuBarPlacement()
         configureSampling()
         renderReadings()
         windowController?.render()
@@ -301,13 +420,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func configureSampling() {
         guard let preferences = model?.preferences else { return }
-        let dashboardVisible = popover?.isShown == true
+        let dashboardVisible = popover?.isShown == true && popover?.contentViewController is NSHostingController<StatusDashboard>
         let dashboard = dashboardVisible ? preferences.menu : []
         let live = preferences.liveMenuEnabled || livePreviewVisible ? Set(preferences.menuBarMetrics) : []
         let cat: Set<StatusMetric> = animatesCat ? [.cpu] : []
         let cadence: TimeInterval = !live.isEmpty ? 1 : (!dashboard.isEmpty || !cat.isEmpty ? 2 : 5)
         let canOpenDashboard = preferences.menuIconVisible || (preferences.liveMenuEnabled && !preferences.menuBarMetrics.isEmpty)
-        sampler.configure(metrics: dashboard.union(islandMetrics).union(live).union(cat),
+        sampler.configure(metrics: dashboard.union(activeIsland?.samplingMetrics ?? []).union(live).union(cat),
                           backgroundMetrics: canOpenDashboard ? preferences.menu : [],
                           interval: cadence, dashboardVisible: dashboardVisible)
     }
@@ -319,6 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func updateCatAnimation() { catIcon.setAnimating(animatesCat) }
 
     @objc private func accessibilityDisplayChanged() {
+        windowController?.updateAppearance()
         updateCatAnimation()
         configureSampling()
     }
@@ -326,22 +446,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func renderReadings() {
         let readings = sampler.snapshot.readings
         catIcon.update(cpuUsage: readings[.cpu]?.point)
-        island?.render(readings)
+        activeIsland?.render(readings)
         if let preferences = model?.preferences, preferences.liveMenuEnabled {
             liveStatusItem.render(LiveStatusMetric.items(preferences: preferences, readings: readings))
         }
     }
 
+    @objc private func menuTracking(_ notification: Notification) {
+        guard let menu = notification.object as? NSMenu else { return }
+        if notification.name == NSMenu.didBeginTrackingNotification { trackedMenus.insert(ObjectIdentifier(menu)) }
+        else { trackedMenus.remove(ObjectIdentifier(menu)) }
+        updateIslandMenuBarPlacement()
+    }
+
+    private func updateIslandMenuBarPlacement() {
+        guard let activeIsland, let menuBar = model?.menuBar else { return }
+        activeIsland.updateMenuBarPlacement(revealsIcons: menuBar.islandClearsMenuBar, items: menuBar.islandMenuBarItems,
+                                          interacting: !trackedMenus.isEmpty || popover?.isShown == true)
+    }
+
+    @objc private func placeIsland() { activeIsland?.place() }
+
     @objc private func screensChanged() {
-        island?.place()
+        placeIsland()
         model?.menuBar.screenConfigurationChanged()
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model?.menuBar.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        clipboardPicker?.dismiss()
+        model?.clipboard.stop()
+        model?.recorder.assistant.setEnabled(false)
+        model?.screenshots.stop()
+        island?.close()
+        removeDemoIsland()
+        model?.menuBar.stop()
+    }
+
+    private func showIslandDemo(_ demo: IslandDemo, on screen: NSScreen?) {
+        if let island { island.preview(demo, on: screen); return }
+        guard let model else { return }
+        let controller = demoIsland ?? IslandController()
+        if demoIsland == nil {
+            demoIsland = controller
+            updateIslandMenuBarPlacement()
+            controller.onOpen = { [weak self] in self?.show(.island) }
+            controller.onDemoFinished = { [weak self, weak controller] in
+                guard let self, let controller, self.demoIsland === controller else { return }
+                self.removeDemoIsland()
+                self.configureSampling()
+            }
+        }
+        controller.configure(demoPreferences(model.preferences))
+        controller.render(sampler.snapshot.readings)
+        configureSampling()
+        controller.preview(demo, on: screen)
+    }
+
+    private func demoPreferences(_ preferences: DisplayPreferences) -> DisplayPreferences {
+        var preview = preferences
+        preview.islandShowsAudio = false
+        preview.islandShowsNotifications = false
+        preview.islandShowsDeviceConnections = false
+        preview.islandShowsPower = false
+        return preview
+    }
+
+    private func removeDemoIsland() {
+        demoIsland?.close()
+        demoIsland = nil
+    }
+
+    @objc private func toggleIsland() { model?.updateDisplay { $0.islandEnabled.toggle() } }
     @objc private func showToolbox() { show(nil) }
 
     private func show(_ kind: PluginTemplate?) {
-        popover?.performClose(nil)
+        closePopover()
         if let startupError { showError(startupError); return }
         guard let model else { return }
         if windowController == nil {
@@ -349,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             controller.onStatusPreview = { [weak self] anchor in
                 self?.showStatus(from: anchor, edge: .maxX, showsSettingsLink: false)
             }
+            controller.onIslandDemo = { [weak self] demo, screen in self?.showIslandDemo(demo, on: screen) }
             controller.onLivePreviewVisibility = { [weak self] visible in
                 self?.livePreviewVisible = visible
                 self?.configureSampling()
@@ -362,6 +542,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.activate(ignoringOtherApps: true)
         windowController?.window?.makeKeyAndOrderFront(nil)
         windowController?.updateVisibility()
+    }
+
+    @objc private func showClipboard(_ item: NSMenuItem) { clipboardPicker?.show(returningTo: item.representedObject as? ClipboardPasteTarget) }
+    @objc private func recordMedia(_ item: NSMenuItem) {
+        guard let recorder = model?.recorder else { return }
+        if item.tag == 0 { recorder.start(.screen) } else { recordingSetup.showAudio(recorder: recorder) }
+    }
+    @objc private func togglePresentation() {
+        guard let assistant = model?.recorder.assistant else { return }
+        assistant.setEnabled(!assistant.enabled)
+    }
+    @objc private func stopMedia() { model?.recorder.stop() }
+
+    @objc private func captureScreen(_ item: NSMenuItem) {
+        guard let mode = ScreenshotMode(rawValue: item.tag) else { return }
+        model?.screenshots.capture(mode)
     }
 
     @objc private func showQuickTool(_ item: NSMenuItem) {
@@ -411,24 +607,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
            !urls.isEmpty { return urls }
         let paths = pasteboard.propertyList(forType: .init("NSFilenamesPboardType")) as? [String] ?? []
         return paths.filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }
-    }
-
-    @objc private func importPlugin() {
-        guard let model else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        let panel = NSOpenPanel()
-        panel.title = L10n.text("导入本地插件")
-        panel.prompt = L10n.text("导入")
-        panel.canChooseDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let imported = try model.importPlugin(from: url)
-            show(imported.kind)
-        } catch { showError(error) }
-    }
-
-    @objc private func openDataDirectory() {
-        if let model { NSWorkspace.shared.open(model.paths.rootDirectory) }
     }
 
     private func showError(_ error: Error) {

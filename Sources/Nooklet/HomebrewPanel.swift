@@ -13,9 +13,7 @@ final class HomebrewPanel: ToolPanel {
     required init?(coder: NSCoder) { nil }
 
     override func makeBody() -> NSView {
-        let hosting = NSHostingView(rootView: HomebrewView(model: model))
-        hosting.sizingOptions = []
-        return hosting
+        return hostPanel(HomebrewView(model: model))
     }
 
     override func setVisible(_ visible: Bool) {
@@ -27,15 +25,6 @@ final class HomebrewPanel: ToolPanel {
 private struct HomebrewView: View {
     private enum Section: String, CaseIterable {
         case installed = "已安装", search = "搜索", taps = "软件源", diagnostics = "诊断"
-
-        var symbol: String {
-            switch self {
-            case .installed: "shippingbox.fill"
-            case .search: "magnifyingglass"
-            case .taps: "point.3.connected.trianglepath.dotted"
-            case .diagnostics: "stethoscope"
-            }
-        }
     }
 
     private enum Filter: String, CaseIterable {
@@ -88,7 +77,6 @@ private struct HomebrewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            statusBand
             navigation
             if model.executable != nil || section == .diagnostics {
                 switch section {
@@ -114,6 +102,7 @@ private struct HomebrewView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             console
+            statusBand
         }
         .onAppear { pathDraft = model.configuredPath }
         .onChange(of: model.configuredPath) { _, path in pathDraft = path }
@@ -153,13 +142,8 @@ private struct HomebrewView: View {
                 .buttonStyle(WorkspaceActionStyle(tint: .accent))
                 .disabled(model.busy)
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background {
-            LinearGradient(colors: [WorkspaceTint.accent.foreground.opacity(0.07), .clear],
-                           startPoint: .leading, endPoint: .trailing)
-                .clipShape(RoundedRectangle(cornerRadius: 11))
-        }
-        .toolboxCard()
+        .padding(.top, 6)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func counter(_ title: String, value: Int, symbol: String, tint: WorkspaceTint) -> some View {
@@ -176,22 +160,13 @@ private struct HomebrewView: View {
     }
 
     private var navigation: some View {
-        HStack(spacing: 4) {
+        Picker(L10n.text("Homebrew 页面"), selection: $section) {
             ForEach(Section.allCases, id: \.self) { item in
-                Button {
-                    section = item
-                } label: {
-                    Label(L10n.text(item.rawValue), systemImage: item.symbol)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(WorkspaceActionStyle(tint: section == item ? .accent : .neutral, prominent: section == item))
-                .accessibilityAddTraits(section == item ? [.isSelected] : [])
+                Text(L10n.text(item.rawValue)).tag(item)
             }
         }
-        .padding(4)
-        .background(Color(nsColor: ToolboxAppearance.raised), in: RoundedRectangle(cornerRadius: 10))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L10n.text("Homebrew 页面"))
+        .labelsHidden()
+        .pickerStyle(.segmented)
     }
 
     private var installedView: some View {
@@ -229,7 +204,7 @@ private struct HomebrewView: View {
 
     private func packageBrowser(_ packages: [BrewPackage], selection: Binding<String?>, empty: String,
                                 fetchDetails: Bool = false) -> some View {
-        HStack(spacing: 10) {
+        HSplitView {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if packages.isEmpty {
@@ -267,7 +242,7 @@ private struct HomebrewView: View {
                     }
                 }.padding(5)
             }
-            .frame(minWidth: 160, idealWidth: 210, maxWidth: 225, maxHeight: .infinity)
+            .frame(minWidth: 160, idealWidth: 210, maxWidth: 360, maxHeight: .infinity)
             .toolboxCard()
 
             if let selected = packages.first(where: { $0.id == selection.wrappedValue }) {
@@ -391,7 +366,7 @@ private struct HomebrewView: View {
                     }
                 }
                 .padding(10).toolboxCard()
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 8)], spacing: 8) {
                     maintenanceTile(.update, symbol: "arrow.triangle.2.circlepath", tint: .accent, hint: L10n.text("同步软件包索引"))
                     maintenanceTile(.upgrade, symbol: "arrow.up.circle", tint: .accent, hint: L10n.text("批量更新已安装的软件"))
                     maintenanceTile(.doctor, symbol: "stethoscope", tint: .accent, hint: L10n.text("检查环境、权限和构建路径"))

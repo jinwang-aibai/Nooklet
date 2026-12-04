@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "hostAPIVersion": 1,
+  "id": "local.nooklet.presentationassistant",
+  "version": "1.0.0",
+  "name": "演示助手",
+  "description": "演示时高亮鼠标，短暂显示刚按下的快捷键。",
+  "template": "presentationAssistant"
+}

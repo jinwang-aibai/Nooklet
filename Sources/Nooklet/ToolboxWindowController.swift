@@ -3,24 +3,36 @@ import NookletCore
 
 @MainActor
 final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    private final class ToolRow: NSTableRowView {
+    private final class SidebarScroller: NSScroller {
+        override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+        override func drawKnob() {
+            let knob = rect(for: .knob)
+            guard !knob.isEmpty else { return }
+            let stroke = NSRect(x: floor(knob.midX - 2), y: knob.minY, width: 4, height: knob.height)
+            let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            NSColor.labelColor.withAlphaComponent(highContrast ? 0.65 : 0.36).setFill()
+            NSBezierPath(roundedRect: stroke, xRadius: 2, yRadius: 2).fill()
+        }
+
+        // Keep the native drag target and scrolling behavior with a transparent track.
+        override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
+    }
+
+    private final class NavigationRow: NSTableRowView {
+        var accent: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
         override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
-        var general = GeneralPreferences() { didSet { needsDisplay = true } }
 
         override func drawSelection(in dirtyRect: NSRect) {
-            guard isSelected else { return }
-            general.tint(ToolboxAppearance.selection, amount: 0.18).setFill()
-            let rect = bounds.insetBy(dx: 2, dy: 2)
-            NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-            (general.accent ?? ToolboxAppearance.blue).setFill()
-            let marker = NSRect(x: rect.minX + 4, y: rect.midY - 7, width: 3, height: 14)
-            NSBezierPath(roundedRect: marker, xRadius: 1.5, yRadius: 1.5).fill()
+            accent.withAlphaComponent(isEmphasized ? 0.20 : 0.13).setFill()
+            let rect = bounds.insetBy(dx: 6, dy: 1)
+            NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
         }
     }
 
     private enum SidebarRow: Equatable {
         case tool(Entry)
-        case unavailableHeading
+        case heading(String)
 
         var tool: Entry? {
             guard case let .tool(entry) = self else { return nil }
@@ -41,11 +53,16 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
         var icon: String {
             switch kind {
             case .systemStatus: "chart.bar.xaxis"
+            case .quickActions: "wrench.fill"
             case .ipLookup: "network"
             case .storageAnalysis: "internaldrive"
             case .lanShare: "arrow.up.right.square"
             case .menuBar: "menubar.rectangle"
-            case .cooling: "fan"
+            case .presentationAssistant: "cursorarrow.rays"
+            case .screenshot: "viewfinder.rectangular"
+            case .screenRecording: "video"
+            case .audioRecording: "mic"
+            case .clipboardHistory: "list.clipboard"
             case .finderTools: "cursorarrow.click.2"
             case .appDiagnostics: "checkmark.shield"
             case .island: "capsule.portrait"
@@ -62,13 +79,17 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
     private let model: ToolboxModel
     private let statusSampler: StatusSampler
     private let tools = NSTableView()
-    private let sidebar = NSBox()
+    private let sidebar = NSView()
+    private let classicSidebar = NSVisualEffectView()
+    private let glassSidebar = ToolboxGlassBackground()
+    private let backdrop = ToolboxBackdrop()
     private let detailView = NSView()
     private var rows: [SidebarRow] = []
     private var entry: Entry?
     private(set) var activePanel: ToolPanel?
     private var observers: [NSObjectProtocol] = []
     var onStatusPreview: ((NSView) -> Void)?
+    var onIslandDemo: ((IslandDemo, NSScreen?) -> Void)?
     var onLivePreviewVisibility: ((Bool) -> Void)?
     var onClose: (() -> Void)?
     var onQuit: (() -> Void)?
@@ -76,15 +97,15 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
     init(model: ToolboxModel, statusSampler: StatusSampler) {
         self.model = model
         self.statusSampler = statusSampler
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 896, height: 656),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 720),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = L10n.text("Nooklet 设置")
         window.backgroundColor = ToolboxAppearance.window
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.contentMinSize = NSSize(width: 740, height: 525)
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
-        window.center()
         super.init(window: window)
         window.delegate = self
         buildContent()
@@ -96,13 +117,14 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
     required init?(coder: NSCoder) { nil }
 
     private func buildContent() {
-        guard let content = window?.contentView else { return }
+        guard let window else { return }
         tools.style = .plain
+        tools.floatsGroupRows = false
         tools.backgroundColor = .clear
         tools.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         tools.intercellSpacing = NSSize(width: 0, height: 1)
         tools.headerView = nil
-        tools.rowHeight = 35
+        tools.rowHeight = 30
         tools.usesAlternatingRowBackgroundColors = false
         tools.allowsEmptySelection = false
         tools.dataSource = self
@@ -110,84 +132,107 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
         tools.setAccessibilityLabel(L10n.text("设置分类"))
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("tool"))
         column.resizingMask = .autoresizingMask
+        column.minWidth = 1
         tools.addTableColumn(column)
 
         let scroll = NSScrollView()
         scroll.drawsBackground = false
+        let scroller = SidebarScroller(frame: NSRect(x: 0, y: 0, width: 13, height: 100))
+        scroller.controlSize = .mini
+        scroll.verticalScroller = scroller
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = tools
-        let heading = NSTextField(labelWithString: "Nooklet")
-        heading.font = .systemFont(ofSize: 18, weight: .semibold)
-        heading.textColor = ToolboxAppearance.ink
+        let heading = shareLabel("Nooklet", size: 19, weight: .semibold)
         let mark = NSImageView(image: NSApp.applicationIconImage)
-        mark.widthAnchor.constraint(equalToConstant: 25).isActive = true
-        mark.heightAnchor.constraint(equalToConstant: 25).isActive = true
+        mark.setAccessibilityElement(false)
+        mark.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        mark.heightAnchor.constraint(equalTo: mark.widthAnchor).isActive = true
         let brand = makeStack([mark, heading], axis: .horizontal, spacing: 8)
-        sidebar.boxType = .custom
-        sidebar.borderWidth = 0
-        sidebar.contentViewMargins = .zero
-        let divider = NSBox()
-        divider.boxType = .custom
-        divider.fillColor = ToolboxAppearance.rule
-        divider.borderWidth = 0
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        for view in [brand, scroll, sidebar, detailView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
+
+        classicSidebar.material = .sidebar
+        classicSidebar.blendingMode = .behindWindow
+        pinShareView(classicSidebar, to: sidebar)
+        pinShareView(glassSidebar, to: sidebar, horizontal: 5, vertical: 5)
+        for child in [brand, scroll] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            sidebar.addSubview(child)
         }
-        content.addSubview(sidebar)
-        content.addSubview(detailView)
-        content.addSubview(divider)
-        sidebar.addSubview(brand)
-        sidebar.addSubview(scroll)
         NSLayoutConstraint.activate([
-            sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            sidebar.topAnchor.constraint(equalTo: content.topAnchor),
-            sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: 190),
-            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            divider.topAnchor.constraint(equalTo: content.topAnchor),
-            divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1),
-            detailView.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            detailView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            detailView.topAnchor.constraint(equalTo: content.topAnchor, constant: 26),
-            detailView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            brand.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 18),
-            brand.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 44),
-            scroll.topAnchor.constraint(equalTo: brand.bottomAnchor, constant: 16),
-            scroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 10),
-            scroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10),
-            scroll.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -18),
+            brand.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 16),
+            brand.topAnchor.constraint(equalTo: sidebar.safeAreaLayoutGuide.topAnchor, constant: 12),
+            scroll.topAnchor.constraint(equalTo: brand.bottomAnchor, constant: 12),
+            scroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -8),
         ])
+
+        let navigator = NSViewController()
+        navigator.view = sidebar
+        let navigationItem = NSSplitViewItem(viewController: navigator)
+        navigationItem.minimumThickness = 184
+        navigationItem.maximumThickness = 260
+        navigationItem.preferredThicknessFraction = 0.21
+        navigationItem.canCollapse = false
+        let detail = NSViewController()
+        detail.view = detailView
+        let detailItem = NSSplitViewItem(viewController: detail)
+        detailItem.minimumThickness = 540
+        let split = NSSplitViewController()
+        split.splitView.isVertical = true
+        split.splitView.dividerStyle = .thin
+        split.addSplitViewItem(navigationItem)
+        split.addSplitViewItem(detailItem)
+        let initialFrame = window.frame
+        let root = NSViewController()
+        root.view = NSView()
+        root.addChild(split)
+        pinShareView(backdrop, to: root.view)
+        pinShareView(split.view, to: root.view)
+        window.contentViewController = root
+        window.setFrame(initialFrame, display: false)
+        window.center()
+        window.setFrameAutosaveName("NookletToolbox")
+        window.layoutIfNeeded()
+        split.splitView.setPosition(min(216, window.frame.width - detailItem.minimumThickness - 1), ofDividerAt: 0)
     }
 
     func updateAppearance() {
-        let general = model.general
-        window?.backgroundColor = general.tint(ToolboxAppearance.window, amount: 0.045)
-        sidebar.fillColor = general.tint(ToolboxAppearance.sidebar, amount: 0.075)
+        let glass = model.general.usesLiquidGlass
+        classicSidebar.isHidden = glass
+        glassSidebar.configure(enabled: glass, radius: 18)
+        activePanel?.usesLiquidGlass = glass
         for index in rows.indices {
-            (tools.rowView(atRow: index, makeIfNecessary: false) as? ToolRow)?.general = general
+            (tools.rowView(atRow: index, makeIfNecessary: false) as? NavigationRow)?.accent = model.general.accent ?? .controlAccentColor
         }
+        backdrop.isHidden = !glass
+        window?.isOpaque = !glass
+        window?.backgroundColor = glass ? .clear : model.general.tint(ToolboxAppearance.window, amount: 0.045)
     }
 
     func render() {
-        var entries = [Entry(id: nil, name: L10n.text("基础信息"), details: "", kind: nil)]
-        let order: [PluginTemplate] = [.systemStatus, .menuBar, .lanShare, .finderTools, .ipLookup, .storageAnalysis,
-                                       .diskEject, .homebrew, .runningApps, .zshConfiguration, .island, .cooling, .appDiagnostics]
-        for kind in order {
-            entries += model.plugins.filter { $0.kind == kind }.map {
-                let bundled = $0.id.hasPrefix("local.nooklet.")
-                let name = $0.id == "local.nooklet.menu-bar" ? "菜单栏管理" : $0.name
-                return Entry(id: $0.id, name: bundled ? L10n.text(name) : name,
-                             details: bundled ? L10n.text($0.description) : $0.description, kind: kind)
+        let general = Entry(id: nil, name: L10n.text("基础信息"), details: "", kind: nil)
+        var updated: [SidebarRow] = [.tool(general)]
+        let groups: [(String, [PluginTemplate])] = [
+            ("桌面与菜单栏", [.systemStatus, .island, .menuBar, .quickActions]),
+            ("截取与记录", [.screenshot, .screenRecording, .audioRecording, .presentationAssistant, .clipboardHistory]),
+            ("文件与网络", [.finderTools, .lanShare, .storageAnalysis, .diskEject, .ipLookup]),
+            ("应用与开发", [.runningApps, .homebrew, .zshConfiguration]),
+            ("暂未开放", [.appDiagnostics]),
+        ]
+        for (title, kinds) in groups {
+            let entries = kinds.flatMap { kind in
+                model.plugins.filter { $0.kind == kind }.map { plugin in
+                    let bundled = plugin.id.hasPrefix("local.nooklet.")
+                    let name = plugin.id == "local.nooklet.menu-bar" ? "菜单栏管理" : plugin.name
+                    return Entry(id: plugin.id, name: bundled ? L10n.text(name) : name,
+                                 details: bundled ? L10n.text(plugin.description) : plugin.description, kind: kind)
+                }
             }
-        }
-        var updated = entries.filter(\.isEnabled).map(SidebarRow.tool)
-        let unavailable = entries.filter { !$0.isEnabled }
-        if !unavailable.isEmpty {
-            updated.append(.unavailableHeading)
-            updated.append(contentsOf: unavailable.map(SidebarRow.tool))
+            if !entries.isEmpty {
+                updated.append(.heading(L10n.text(title)))
+                updated.append(contentsOf: entries.map(SidebarRow.tool))
+            }
         }
         if updated != rows {
             let previousID = entry?.id
@@ -200,7 +245,6 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
                 select(tool)
             }
         }
-        (activePanel as? DisplaySettingsPanel)?.refresh()
         (activePanel as? MenuBarPanel)?.render()
     }
 
@@ -223,11 +267,11 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
-        rows[row] == .unavailableHeading
+        rows[row].tool == nil
     }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        rows[row] == .unavailableHeading ? 34 : tableView.rowHeight
+        rows[row].tool == nil ? 26 : tableView.rowHeight
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -235,16 +279,19 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let item = rows[row].tool else {
-            let title = shareLabel(L10n.text("暂未开放"), size: 11, weight: .semibold, color: ToolboxAppearance.secondary)
+        if case let .heading(name) = rows[row] {
+            let title = shareLabel(name, size: 11, weight: .semibold, color: ToolboxAppearance.secondary)
             let section = makeStack([title], axis: .horizontal)
-            section.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 0, right: 8)
+            section.edgeInsets = NSEdgeInsets(top: 8, left: 17, bottom: 0, right: 8)
             return section
         }
+        guard let item = rows[row].tool else { return nil }
         let enabled = item.isEnabled
         let icon = shareIcon(item.icon, size: 13, color: enabled ? ToolboxAppearance.blue : .tertiaryLabelColor)
         icon.setAccessibilityElement(false)
         let title = listLabel(item.name)
+        title.toolTip = item.name
+        title.lineBreakMode = .byTruncatingTail
         title.font = .systemFont(ofSize: 13, weight: .medium)
         if !enabled {
             title.textColor = ToolboxAppearance.secondary
@@ -252,13 +299,13 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
             title.toolTip = L10n.text("暂未开放")
         }
         let row = makeStack([icon, title], axis: .horizontal, spacing: 8)
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 13, bottom: 0, right: 8)
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 19, bottom: 0, right: 8)
         return row
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let view = ToolRow()
-        view.general = model.general
+        let view = NavigationRow()
+        view.accent = model.general.accent ?? .controlAccentColor
         return view
     }
 
@@ -280,7 +327,11 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
             settings.onPreview = { [weak self] anchor in self?.onStatusPreview?(anchor) }
             settings.onLivePreviewVisibility = { [weak self] visible in self?.onLivePreviewVisibility?(visible) }
             next = settings
-        case .island: next = DisplaySettingsPanel(model: model)
+        case .quickActions: next = QuickActionsPanel(heading: selected.name, detail: selected.details, model: model)
+        case .island:
+            let settings = DisplaySettingsPanel(model: model)
+            settings.onDemo = { [weak self] demo, screen in self?.onIslandDemo?(demo, screen) }
+            next = settings
         case .menuBar: next = MenuBarPanel(model: model)
         case .lanShare: next = LANSharePanel(heading: selected.name, controller: model.lanShare)
         case .finderTools: next = FinderToolsPanel(heading: selected.name, detail: selected.details)
@@ -291,14 +342,21 @@ final class ToolboxWindowController: NSWindowController, NSWindowDelegate, NSTab
         case .runningApps:
             next = RunningAppsPanel(heading: selected.name, detail: selected.details) { [weak self] in self?.onQuit?() }
         case .zshConfiguration: next = ZshConfigurationPanel(heading: selected.name, detail: selected.details, model: model.zsh)
-        case .countdown, .cooling, .appDiagnostics: return
+        case .screenRecording, .audioRecording:
+            next = RecordingPanel(heading: selected.name, detail: selected.details, recorder: model.recorder,
+                                  kind: selected.kind == .screenRecording ? .screen : .microphone)
+        case .clipboardHistory: next = ClipboardPanel(heading: selected.name, detail: selected.details, history: model.clipboard)
+        case .presentationAssistant: next = PresentationPanel(heading: selected.name, detail: selected.details, assistant: model.recorder.assistant)
+        case .screenshot: next = ScreenshotPanel(heading: selected.name, detail: selected.details, model: model.screenshots)
+        case .countdown, .appDiagnostics: return
         }
+        next.usesLiquidGlass = model.general.usesLiquidGlass
         next.symbol = selected.icon
         let view = next.view
         view.translatesAutoresizingMaskIntoConstraints = false
         detailView.addSubview(view)
         NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: detailView.topAnchor),
+            view.topAnchor.constraint(equalTo: detailView.safeAreaLayoutGuide.topAnchor),
             view.bottomAnchor.constraint(equalTo: detailView.bottomAnchor),
             view.leadingAnchor.constraint(equalTo: detailView.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: detailView.trailingAnchor),

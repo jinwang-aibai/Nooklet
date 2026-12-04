@@ -33,6 +33,26 @@ final class PluginRegistryTests {
         }
     }
 
+    func testUpgradePastRetiredTemplate() throws {
+        try withTemporaryDirectory { root in
+            let paths = try AppPaths(rootDirectory: root.appendingPathComponent("data"))
+            let registry = PluginRegistry(paths: paths)
+            let active = manifest()
+            try registry.importPlugin(from: write(active, in: root))
+            for id in ["local.nooklet.cooling", "com.example.legacy"] {
+                let directory = paths.pluginsDirectory.appendingPathComponent(id)
+                let legacy = PluginManifest(id: id, version: "1.0.0", name: "Legacy", description: "", template: "cooling")
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+                try JSONEncoder().encode(legacy).write(to: directory.appendingPathComponent("manifest.json"))
+                try expectError(try registry.importPlugin(from: write(legacy, in: root)))
+            }
+            try expectEqual(try registry.installedPlugins(), [active])
+            try expectEqual(try registry.installedPlugins(), [active])
+            try expectEqual(FileManager.default.fileExists(atPath: paths.pluginsDirectory.appendingPathComponent("local.nooklet.cooling/manifest.json").path), false)
+            try expectEqual(FileManager.default.fileExists(atPath: paths.pluginsDirectory.appendingPathComponent("com.example.legacy/manifest.json").path), true)
+        }
+    }
+
     func testImportsOnlyManifestAndNeverCopiesExecutableFiles() throws {
         try withTemporaryDirectory { root in
             let paths = try AppPaths(rootDirectory: root.appendingPathComponent("data"))

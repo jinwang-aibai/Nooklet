@@ -122,9 +122,7 @@ final class ZshConfigurationPanel: ToolPanel {
     required init?(coder: NSCoder) { nil }
 
     override func makeBody() -> NSView {
-        let hosting = NSHostingView(rootView: ZshConfigurationView(model: model))
-        hosting.sizingOptions = []
-        return hosting
+        return hostPanel(ZshConfigurationView(model: model))
     }
 
     override func setVisible(_ visible: Bool) {
@@ -164,17 +162,25 @@ private struct ZshConfigurationView: View {
                 Label(L10n.text("已达到扫描上限，部分引用未展开。"), systemImage: "exclamationmark.circle")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            HStack(spacing: 10) {
-                browser
-                if let file = model.files.first(where: { $0.id == selected }) {
-                    editor(file)
-                } else {
-                    VStack(spacing: 8) {
-                        WorkspaceGlyph(symbol: "terminal", tint: .accent, size: 44)
-                        Text(L10n.text("选择配置文件")).font(.callout).foregroundStyle(.secondary)
+            GeometryReader { viewport in
+                if viewport.size.width >= 620 {
+                    HSplitView {
+                        browser
+                        selectedEditor
                     }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .toolboxCard()
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker(L10n.text("选择配置文件"), selection: $selected) {
+                            if let file = model.files.first(where: { $0.id == selected }), !filtered.contains(where: { $0.id == file.id }) {
+                                Text(file.url.lastPathComponent).tag(Optional(file.id))
+                            }
+                            ForEach(filtered) { file in
+                                Text(file.url.path).tag(Optional(file.id))
+                            }
+                            if selected == nil { Text(L10n.text("选择配置文件")).tag(String?.none) }
+                        }
+                        selectedEditor
+                    }
                 }
             }
             if !model.notice.isEmpty {
@@ -191,6 +197,19 @@ private struct ZshConfigurationView: View {
         .onChange(of: model.files.map(\.id)) { _, _ in selectDefault() }
     }
 
+    @ViewBuilder private var selectedEditor: some View {
+        if let file = model.files.first(where: { $0.id == selected }) {
+            editor(file)
+        } else {
+            VStack(spacing: 8) {
+                WorkspaceGlyph(symbol: "terminal", tint: .accent, size: 44)
+                Text(L10n.text("选择配置文件")).font(.callout).foregroundStyle(.secondary)
+            }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .toolboxCard()
+        }
+    }
+
     private var browser: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 3) {
@@ -203,7 +222,7 @@ private struct ZshConfigurationView: View {
                 }
             }.padding(5)
         }
-        .frame(minWidth: 145, idealWidth: 188, maxWidth: 218, maxHeight: .infinity)
+        .frame(minWidth: 145, idealWidth: 188, maxWidth: 300, maxHeight: .infinity)
         .toolboxCard()
     }
 

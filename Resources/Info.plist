@@ -34,19 +34,31 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>11</string>
+	<string>20</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Nooklet 通过 Finder 清空废纸篓，也可读取和控制你授权的播放器。</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Nooklet 在开启系统声音指示时读取输出音量，也可在声音检测、录音和录屏时按你的选择读取系统声音。</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>开启设备连接提醒时，Nooklet 使用蓝牙连接事件来显示已连接的设备名称。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>仅在选择读取系统日程后，用于在系统状态面板显示近期日程。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>选择摄像头后，Nooklet 会把摄像头画面显示在录屏选区内。</string>
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>仅在开启内网文件共享时，用于让同一局域网内的设备访问你选择的文件、文件夹或文本。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>在声音检测、录音或录屏时，Nooklet 使用你选择的麦克风。</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSServices</key>

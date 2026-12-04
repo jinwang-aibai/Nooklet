@@ -27,6 +27,8 @@ final class MenuBarController: NSObject {
     private var statusItem: NSStatusItem?
     private var timer: Timer?
     private var scan: Task<Void, Never>?
+    private var lastInventoryScan: ContinuousClock.Instant?
+    private static let backgroundScanInterval: TimeInterval = 30
     private var assertion: NSObject?
     private var currentConfiguration: VisibilityConfiguration?
     private var applying = false
@@ -34,6 +36,10 @@ final class MenuBarController: NSObject {
     private var needsPermissionNotice = false
     private var failed = false
     private var watchInventory = false
+    private var watchIsland = false
+    private var islandScan: Task<Void, Never>?
+    private var frontMenu: [MenuBarExtra] = []
+    private var rightMenu: [MenuBarExtra] = []
     private var hasScan = false
     private var runningIDs = Set<String>()
     private var expansion = MenuBarExpansion.collapsed
@@ -44,6 +50,7 @@ final class MenuBarController: NSObject {
     private var arrangementPanel: MenuBarArrangementPanel?
     private var contextTrigger: ExpansionTrigger?
     private var lastArrowClick: (time: TimeInterval, display: CGRect)?
+    private var islandRestoreTask: Task<Void, Never>?
 
     static let showAllTitle = L10n.text("展开全部（含始终隐藏）")
     private static let expandLabel = L10n.text("展开隐藏的菜单栏图标")
@@ -53,6 +60,9 @@ final class MenuBarController: NSObject {
     private(set) var message: String?
     var onChange: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onIslandPlacementChange: (() -> Void)?
+    private(set) var islandClearsMenuBar = false
+    private(set) var islandMenuBarItems: [UInt32: [CGRect]] = [:]
 
     var enabled: Bool { settings.enabled }
     var trusted: Bool { AXIsProcessTrusted() }
@@ -77,14 +87,58 @@ final class MenuBarController: NSObject {
     }
 
     func start() {
+        let notifications = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+                     NSWorkspace.didWakeNotification] {
+            notifications.addObserver(self, selector: #selector(workspaceChanged), name: name, object: nil)
+        }
+        notifications.addObserver(self, selector: #selector(frontApplicationChanged),
+                                  name: NSWorkspace.didActivateApplicationNotification, object: nil)
         if enabled { installButton() }
         updateTimer()
         refresh()
     }
 
+    @objc private func workspaceChanged() {
+        if scan != nil { pendingRescan = true }
+        refresh()
+    }
+
+    @objc private func frontApplicationChanged() { sampleIslandMenus() }
+
+    func watchIslandPlacement(_ enabled: Bool) {
+        guard watchIsland != enabled else { return }
+        watchIsland = enabled
+        if !enabled {
+            islandScan?.cancel()
+            islandScan = nil
+            frontMenu = []
+        }
+        updateTimer()
+        if enabled { sampleIslandMenus() }
+    }
+
+    private func sampleIslandMenus(refreshRight: Bool = false) {
+        guard watchIsland, islandScan == nil, trusted, let front = NSWorkspace.shared.frontmostApplication else { return }
+        let agent = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first?.processIdentifier
+        islandScan = Task { [weak self] in
+            let left = await MenuBarInventory.readApplicationMenuItems(front.processIdentifier)
+            guard let self, !Task.isCancelled else { return }
+            var right = rightMenu
+            if (!enabled || refreshRight), let agent { right = await MenuBarInventory.readAgentItems(agent) }
+            guard !Task.isCancelled else { return }
+            islandScan = nil
+            frontMenu = left
+            updateIslandMenuBarItems(enabled && !refreshRight ? rightMenu : right)
+        }
+    }
+
     func setWatching(_ watching: Bool) {
         if watchInventory != watching {
             watchInventory = watching
+            if !watching {
+                for index in apps.indices { apps[index].icon = nil }
+            }
             updateTimer()
         }
         // Returning from System Settings can make the same panel key again
@@ -110,7 +164,10 @@ final class MenuBarController: NSObject {
         if enabled { installButton() }
         collapse()
         if enabled { refresh() }
-        else { removeButton() }
+        else {
+            removeButton()
+            updateIslandMenuBarItems([])
+        }
         updateTimer()
         onChange?()
     }
@@ -152,14 +209,23 @@ final class MenuBarController: NSObject {
         }
     }
 
-    func refresh(retry: Bool = false) {
+    func refresh(retry: Bool = false, periodic: Bool = false) {
+        if periodic, hasScan, enabled, !watchInventory, expansion == .collapsed, !arranging,
+           let lastInventoryScan, lastInventoryScan.duration(to: .now) < .seconds(Self.backgroundScanInterval - 1),
+           trusted {
+            sampleIslandMenus(refreshRight: true)
+            return
+        }
+        sampleIslandMenus()
         if retry { failed = false; message = nil }
         guard enabled || watchInventory else { return }
+        if enabled { installButton() }
         guard trusted else {
             hasScan = false
             apps = []
             if expansion != .collapsed { collapse() }
             releaseAssertion()
+            updateIslandMenuBarItems([])
             if !needsPermissionNotice {
                 needsPermissionNotice = true
                 onChange?()
@@ -168,6 +234,7 @@ final class MenuBarController: NSObject {
         }
         needsPermissionNotice = false
         guard scan == nil else { pendingRescan = pendingRescan || retry; return }
+        lastInventoryScan = .now
         let workspace = NSWorkspace.shared
         let running = workspace.runningApplications.filter { !$0.isTerminated }
         let byPID = Dictionary(uniqueKeysWithValues: running.map { ($0.processIdentifier, $0) })
@@ -214,6 +281,7 @@ final class MenuBarController: NSObject {
         hasScan = true
         nativeLeft = nativeLeft.filter { runningIDs.contains($0.key) }
         rememberNativeOrder(result.agentItems)
+        updateIslandMenuBarItems(result.agentItems)
         if expansion != .collapsed, !arranging,
            Set(apps.filter(\.canMove).map(\.id)) != Set(previous.values.filter(\.canMove).map(\.id)) {
             collapse()
@@ -223,6 +291,11 @@ final class MenuBarController: NSObject {
     }
 
     private func inventoryApp(_ app: NSRunningApplication, id: String, system: Bool, extras: [MenuBarExtra]) -> MenuBarApp {
+        if !watchInventory {
+            let name = id == MenuBarApp.inputMenuID ? L10n.text("输入法切换菜单") :
+                (id == MenuBarApp.sogouID ? L10n.text("搜狗拼音（笑脸和中英切换）") : app.localizedName ?? id)
+            return MenuBarApp(id: id, name: name, icon: nil, system: system, extras: extras)
+        }
         if id == MenuBarApp.inputMenuID {
             let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
             let sourceID = source.flatMap { TISGetInputSourceProperty($0, kTISPropertyInputSourceID) }
@@ -265,6 +338,51 @@ final class MenuBarController: NSObject {
         display.minX <= item.midX && item.midX < display.maxX && abs(item.minY - display.minY) < 10
     }
 
+    private func updateIslandMenuBarItems(_ items: [MenuBarExtra]) {
+        rightMenu = items
+        let visibleItems = items + frontMenu
+        let frames: [UInt32: [CGRect]] = if visibleItems.isEmpty || (!enabled && !watchIsland) { [:] } else {
+            Dictionary(uniqueKeysWithValues: NSScreen.screens.compactMap { screen in
+                guard let display = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return nil }
+                let bounds = CGDisplayBounds(display)
+                let onScreen = visibleItems.map(\.frame).filter { Self.isOnMenuBar($0, in: bounds) }.map { frame in
+                    CGRect(x: screen.frame.minX + frame.minX - bounds.minX,
+                           y: screen.frame.maxY - (frame.maxY - bounds.minY), width: frame.width, height: frame.height)
+                }.sorted { $0.minX < $1.minX }
+                return onScreen.isEmpty ? nil : (display, onScreen)
+            })
+        }
+        guard islandMenuBarItems != frames else { return }
+        islandMenuBarItems = frames
+        onIslandPlacementChange?()
+    }
+
+    private func updateIslandClearance() {
+        if nativeExpansion != .collapsed {
+            islandRestoreTask?.cancel()
+            islandRestoreTask = nil
+            guard !islandClearsMenuBar else { return }
+            islandClearsMenuBar = true
+            onIslandPlacementChange?()
+        } else if islandClearsMenuBar, !applying, islandRestoreTask == nil {
+            islandRestoreTask = Task { [weak self] in
+                // The assertion callback may arrive before MenuBarAgent finishes moving the icons.
+                try? await Task.sleep(for: .milliseconds(300))
+                guard let self, !Task.isCancelled else { return }
+                if self.enabled, self.trusted,
+                   let agent = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first {
+                    let items = await MenuBarInventory.readAgentItems(agent.processIdentifier)
+                    guard !Task.isCancelled else { return }
+                    self.updateIslandMenuBarItems(items)
+                }
+                self.islandRestoreTask = nil
+                guard self.nativeExpansion == .collapsed, !self.applying else { self.updateIslandClearance(); return }
+                self.islandClearsMenuBar = false
+                self.onIslandPlacementChange?()
+            }
+        }
+    }
+
     private func rememberNativeOrder(_ items: [MenuBarExtra]) {
         for screen in NSScreen.screens {
             guard let display = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { continue }
@@ -296,6 +414,8 @@ final class MenuBarController: NSObject {
     }
 
     private func reconcile() {
+        if nativeExpansion != .collapsed { updateIslandClearance() }
+        defer { updateIslandClearance() }
         let desired = desiredConfiguration
         guard let desired else { releaseAssertion(); return }
         guard !applying, currentConfiguration != desired else { return }
@@ -306,7 +426,10 @@ final class MenuBarController: NSObject {
             MainActor.assumeIsolated {
                 guard let self else { if let new { NookletMenuBarRelease(new) }; return }
                 self.applying = false
-                defer { self.onChange?() }
+                defer {
+                    self.updateIslandClearance()
+                    self.onChange?()
+                }
                 guard self.desiredConfiguration == desired else {
                     if let new { NookletMenuBarRelease(new) }
                     self.reconcile()
@@ -333,10 +456,12 @@ final class MenuBarController: NSObject {
     }
 
     private func updateTimer() {
-        if enabled || watchInventory {
-            guard timer == nil else { return }
-            timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
+        if enabled || watchInventory || watchIsland {
+            let interval: TimeInterval = watchIsland || watchInventory ? 4 : Self.backgroundScanInterval
+            guard timer?.timeInterval != interval else { return }
+            timer?.invalidate()
+            timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh(periodic: true) }
             }
             timer?.tolerance = 1
         } else {
@@ -348,9 +473,13 @@ final class MenuBarController: NSObject {
     }
 
     private func installButton() {
-        guard statusItem == nil else { return }
+        if let statusItem {
+            if !statusItem.isVisible { statusItem.isVisible = true }
+            return
+        }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.autosaveName = "Nooklet.MenuBar.Expand"
+        item.isVisible = true
         if let button = item.button {
             button.target = self
             button.action = #selector(handleStatusClick(_:))
@@ -515,6 +644,7 @@ final class MenuBarController: NSObject {
     }
 
     func screenConfigurationChanged() {
+        updateIslandMenuBarItems([])
         collapse()
         refresh()
     }
@@ -533,12 +663,17 @@ final class MenuBarController: NSObject {
     }
 
     func stop() {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        islandScan?.cancel()
+        islandScan = nil
         timer?.invalidate()
         timer = nil
         scan?.cancel()
         scan = nil
         failed = true
         collapse()
+        islandRestoreTask?.cancel()
+        islandRestoreTask = nil
         releaseAssertion()
         removeButton()
     }

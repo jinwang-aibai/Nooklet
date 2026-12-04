@@ -137,6 +137,8 @@ struct LiveStatusStrip: View {
 final class LiveStatusItem {
     private var item: NSStatusItem?
     private var rendered: [LiveStatusMetric] = []
+    private var renderer: ImageRenderer<LiveStatusStrip>?
+    private var renderedScale: CGFloat = 0
     private var onClick: ((NSStatusBarButton) -> Void)?
 
     func configure(enabled: Bool, onClick: @escaping (NSStatusBarButton) -> Void) {
@@ -145,6 +147,7 @@ final class LiveStatusItem {
             if let item { NSStatusBar.system.removeStatusItem(item) }
             item = nil
             rendered = []
+            renderer = nil
             self.onClick = nil
             return
         }
@@ -161,16 +164,28 @@ final class LiveStatusItem {
     }
 
     func render(_ items: [LiveStatusMetric]) {
-        guard let item, let button = item.button, items != rendered else { return }
-        let renderer = ImageRenderer(content: LiveStatusStrip(items: items).foregroundStyle(.black))
-        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        guard let item, let button = item.button else { return }
+        let scale = button.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        guard items != rendered || scale != renderedScale else { return }
+        let strip = LiveStatusStrip(items: items)
+        let renderer: ImageRenderer<LiveStatusStrip>
+        if let existing = self.renderer {
+            renderer = existing
+            renderer.content = strip
+        } else {
+            renderer = ImageRenderer(content: strip)
+            self.renderer = renderer
+        }
+        if renderer.scale != scale { renderer.scale = scale }
         guard let image = renderer.nsImage else { return }
         image.isTemplate = true
-        item.length = ceil(image.size.width) + 4
+        let length = ceil(image.size.width) + 4
+        if item.length != length { item.length = length }
         button.image = image
         button.setAccessibilityLabel(L10n.text("Nooklet 实时指标，") + items.map(\.accessibilityText).joined(separator: "，"))
         button.toolTip = items.map(\.accessibilityText).joined(separator: "\n")
         rendered = items
+        renderedScale = scale
     }
 
     @objc private func clicked(_ button: NSStatusBarButton) { onClick?(button) }

@@ -19,8 +19,15 @@ public struct PluginRegistry: Sendable {
             guard attributes[.type] as? FileAttributeType == .typeDirectory else { continue }
             let manifestURL = directory.appendingPathComponent("manifest.json")
             guard let manifest = try manifestStore(at: manifestURL).load() else { continue }
-            try manifest.validate()
             guard directory.lastPathComponent == manifest.id else { throw PluginError.identifierMismatch }
+            // Older builds installed this template in Application Support.
+            if manifest.template == "cooling" {
+                if manifest.id == "local.nooklet.cooling" {
+                    try FileManager.default.removeItem(at: manifestURL)
+                }
+                continue
+            }
+            try manifest.validate()
             plugins.append(manifest)
         }
         return plugins.sorted { $0.id < $1.id }

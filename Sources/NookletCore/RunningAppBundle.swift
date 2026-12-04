@@ -29,8 +29,14 @@ package struct RunningAppBundle {
 
     package func groupID(ownerIdentifier: String?) -> GroupID {
         if let ownerIdentifier, !ownerIdentifier.isEmpty {
-            return .bundleIdentifier(ownerIdentifier)
+            return .bundleIdentifier(Self.softwareIdentifier(for: ownerIdentifier))
         }
         return .path(ownerURL.path)
+    }
+
+    package static func softwareIdentifier(for bundleIdentifier: String) -> String {
+        // WeCom installs its Smart Assistant separately in its shared container.
+        if bundleIdentifier == "com.tencent.WeComAgentAssistant" { return "com.tencent.WeWorkMac" }
+        return bundleIdentifier
     }
 }

@@ -14,7 +14,6 @@ final class LANSharePanel: ToolPanel, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private let controller: LANShareController
-    private let panelHeading: String
     private let enabled = NSSwitch()
     private let statusDot = LANStatusDot()
     private let status = shareLabel("", size: 12, color: .secondaryLabelColor)
@@ -41,7 +40,6 @@ final class LANSharePanel: ToolPanel, NSTableViewDataSource, NSTableViewDelegate
     private let backButton = NSButton()
     private let dropSurface = LANFileDropSurface()
     private let dropFeedback = shareLabel(L10n.text("松手添加"), size: 13, weight: .medium, color: .controlAccentColor)
-    private var listHeight: NSLayoutConstraint?
     private var isDropHighlighted = false
     private var emptyMessage = ""
     private var addresses: [InterfaceAddress] = []
@@ -58,17 +56,10 @@ final class LANSharePanel: ToolPanel, NSTableViewDataSource, NSTableViewDelegate
 
     init(heading: String, controller: LANShareController) {
         self.controller = controller
-        self.panelHeading = heading
         super.init(heading: heading, detail: "")
     }
 
     required init?(coder: NSCoder) { nil }
-
-    override func loadView() {
-        let root = NSView()
-        pinShareView(makeBody(), to: root, horizontal: 28, vertical: 24)
-        view = root
-    }
 
     override func makeBody() -> NSView {
         tabs.target = self
@@ -109,6 +100,7 @@ final class LANSharePanel: ToolPanel, NSTableViewDataSource, NSTableViewDelegate
     }
 
     private func buildService() -> NSView {
+        enabled.controlSize = .small
         enabled.target = self
         enabled.action = #selector(toggleService)
         enabled.setAccessibilityLabel(L10n.text("内网共享服务"))
@@ -123,7 +115,7 @@ final class LANSharePanel: ToolPanel, NSTableViewDataSource, NSTableViewDelegate
         link.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         link.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let heading = panelTitle(panelHeading, symbol: symbol)
+        let heading = shareLabel(L10n.text("内网共享服务"), size: 13, weight: .semibold)
         statusDot.widthAnchor.constraint(equalToConstant: 7).isActive = true
         statusDot.heightAnchor.constraint(equalToConstant: 7).isActive = true
         let connection = makeStack([statusDot, status, enabled], axis: .horizontal, spacing: 8)
@@ -194,9 +186,6 @@ final class LANSharePanel: ToolPanel, NSTableViewDataSource, NSTableViewDelegate
         dropSurface.translatesAutoresizingMaskIntoConstraints = false
         files.addSubview(line)
         files.addSubview(dropSurface)
-        let height = dropSurface.heightAnchor.constraint(equalToConstant: 152)
-        height.priority = .defaultHigh
-        listHeight = height
         NSLayoutConstraint.activate([
             line.topAnchor.constraint(equalTo: files.topAnchor),
             line.leadingAnchor.constraint(equalTo: files.leadingAnchor),
@@ -204,9 +193,8 @@ final class LANSharePanel: ToolPanel, NSTableViewDataSource, NSTableViewDelegate
             dropSurface.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 7),
             dropSurface.leadingAnchor.constraint(equalTo: files.leadingAnchor),
             dropSurface.trailingAnchor.constraint(equalTo: files.trailingAnchor),
-            dropSurface.bottomAnchor.constraint(lessThanOrEqualTo: files.bottomAnchor),
+            dropSurface.bottomAnchor.constraint(equalTo: files.bottomAnchor),
             dropSurface.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
-            height,
             dropFeedback.centerXAnchor.constraint(equalTo: dropSurface.centerXAnchor),
             dropFeedback.centerYAnchor.constraint(equalTo: dropSurface.centerYAnchor),
             emptyState.centerXAnchor.constraint(equalTo: dropSurface.centerXAnchor),
@@ -347,7 +335,6 @@ final class LANSharePanel: ToolPanel, NSTableViewDataSource, NSTableViewDelegate
         backButton.isHidden = openedRoot == nil
         self.emptyMessage = emptyMessage ?? (isLoading ? L10n.text("正在读取…") : (openedRoot == nil ? L10n.text("拖入文件或文件夹") : L10n.text("空文件夹")))
         dropSurface.isEmpty = rows.isEmpty
-        listHeight?.constant = rows.isEmpty ? 152 : table.rowHeight * CGFloat(rows.count) + 4
         renderDropState()
         listState.stringValue = controller.contentError ?? (isLoading ? "" : L10n.text("%@ 项", rows.count))
         listState.textColor = controller.contentError == nil ? .secondaryLabelColor : .systemOrange
